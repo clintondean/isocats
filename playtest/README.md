@@ -22,6 +22,8 @@ Run each as `node --import tsx <script>`. Clans are `thunder`, `river`, `shadow`
 | `queens-and-rats.mts <clan> healthy\|weak` | Up to 150 rat attacks; reports deaths and wound fever. Use `shadow` or `sky` |
 | `raid-odds.mts` | Table of raid death odds by condition |
 | `player-orders.mts` | Orders are accepted, and refused only after three |
+| `hand-checks.mts rat\|patrol\|nest\|storm [clan]` | Player orders from start to finish: an ordered rat hunt, "Patrol Together" for several pairs per clan (legs walked, whether the partner came), Clovertail sent to her nest, a storm and its notices |
+| `hand-checks.mts ratodds [clan]` | How often cats pick each kind of hunt on their own (`MINS=10`), and where a rat hunt ranks for each warrior |
 | `kit-names.mts <clan>` | Everyone's name and rank after 14 moons |
 | `den-spacing.mts` | Dens that are too close together |
 | `perf.mts <clan>` | Processor time per game-minute (last seen: 1.6 to 3.6 s) |
@@ -42,6 +44,10 @@ Start the dev server from the repo root first:
 | `node audio-levels.mjs stop` | Checks that rain fades out when a storm ends |
 
 Steps files: `camps-and-drink` (sky, river, wind), `shadow-heaps` (shadow), `rat-raid` (shadow, sky), `heap-panels` (any clan; what the info panel calls heaps, caves, barns and fences), `raid-under-trees` (thunder; raid ring seen through a canopy, `KIND=dog-raid` etc. to pick the raid).
+
+`orders` (any clan) gives orders with real clicks: left-click the cat, right-click the target, click the menu entry. Pick the check with `CHECK=patrol`, `nest` (sky), `rat` (sky, shadow) or `storm` (started from Menu > Dev), and allow time with `LIMIT=570`:
+
+    CHECK=storm LIMIT=570 node closeup.mjs sky storm ./steps/orders.mjs
 
 To check the production build, run `npm run build` and `npx vite preview --host 127.0.0.1 --port 4180` in the repo root, then `PORT=4180 node launch.mjs out <clan> 10`. The other browser scripts need the dev server.
 
