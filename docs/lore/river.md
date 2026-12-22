@@ -20,7 +20,7 @@ WC = warriorcats.com.
 | Reedkit | kit | tom | black / blue | Mistyfoot's litter | WW Reedwhisker history (kin, name) | kin sourced; black coat memory only; eyes = choice |
 | Primrosekit | kit | she (memory) | pale gray / blue = choice | same litter | WW Mistystar | kin sourced; sex, looks not |
 | Pikekit | kit | tom (memory) | dark gray tabby / amber = choice | same litter; swept off in flood | WW | kin sourced; sex, looks not |
-| Perchkit | kit | tom (memory) | smoky gray / blue = choice | same litter; swept off in flood | WW | kin sourced; sex, looks not |
+| Perchkit | kit | tom | black / blue | same litter; swept off in flood | WW | kin sourced; coat changed from smoky gray, see the verification pass |
 
 Warrior names: Shadepaw -> Shadepelt (GR 981638, WW), Heavypaw -> Heavystep (WW), Reedpaw -> Reedwhisker (WW).
 Uncertain: that Heavypaw and Shadepaw are still apprentices this early in Forest of Secrets (Fire and Ice has them as apprentices;
@@ -34,3 +34,32 @@ willow roots, elders' den up a slope, stepping stones, beech copse used for trai
 WindClan border. A search result from a wiki says the nursery is in brambles; the official site was preferred.
 Prey: WW RiverClan (search text): mostly fish, sometimes water voles, shrews, mice; birds disliked (fan guide). Frogs: not sourced.
 Herb uses: from memory, except coltsfoot growing in the territory (official map page).
+
+## Verification pass, 22 December 2026
+
+Sources added in this pass
+- [GN] warriorcats.com/content/article/graphic-novel-allegiances-tpb (official; the allegiance pages of the three Prophecies Begin
+  graphic novels, published as images and read by eye). Volume 1 = Into the Wild, volume 2 = Fire and Ice, volume 3 = A Dangerous Path
+  moment. The wording follows the novels' lists but the lists are shortened, and eye colours come from the drawn portraits.
+- [WC-P] warriorcats.com/clans-cats/cats/<name> (official profiles). Coat and eye colour are shown only as colour swatches, read by eye.
+- [GR] goodreads.com/characters/<id> (reader-written; fetched). [WB] wikibin.org/articles/list-of-<clan>-cats.html (old Wikipedia list; fetched).
+- [WS] text summarised by WebSearch; the pages behind it were not opened.
+- Not used: warriors.fandom.com (blocked, per the brief); warriorcats.wiki (its robots.txt refuses this kind of reader); the publisher's
+  site (refuses automated readers); TV Tropes, BlogClan, Silverpelt, EverybodyWiki (403). Full-text copies of the novels that search
+  engines surface look unauthorised and were not opened, so no printed allegiance page was read directly.
+
+| Item | Was | Now | Source | Confidence |
+|---|---|---|---|---|
+| Litter names | Reedkit, Primrosekit, Pikekit, Perchkit | unchanged | [WC-P] reedwhisker lists siblings Perchkit, Pikepaw, Primrosepaw | good (official) |
+| Sexes | Reed m, Primrose f, Pike m, Perch m (memory) | unchanged | [WS] of the fan wiki: one daughter (Primrose), three sons | fair, single source |
+| Reedkit coat | black (memory) | unchanged | [WC-P] reedwhisker coat swatch is black; [WB] black tom | good (official) |
+| Reedkit eyes | blue (choice) | unchanged | [WC-P] shows dark gray for the adult; kit-blue kept as a game choice | adult colour good; kit colour a choice |
+| Perchkit coat | smoky gray (choice) | black | [WS] of the fan wiki ("small black tom, green or blue eyes") and [WS] of TV Tropes ("fully black like his brother and father") | fair: two fan pages, both seen only as search text |
+| Perchkit eyes | blue (choice) | unchanged | [WS]: green or blue | fair |
+| Primrosekit coat | pale gray / blue eyes (choice) | unchanged | [WS] of the fan wiki: very pale creamy-brown with white paws, blue eyes; an earlier author statement had pale gray with creamy legs | one weak source; proposed, not applied |
+| Pikekit coat | dark gray tabby / amber eyes (choice) | unchanged | [WS] of the fan wiki: dark gray with dark mottled markings, blue eyes; earlier author statement gray-and-black striped | one weak source; proposed, not applied |
+| Father | Blackclaw | unchanged | [WS], several pages | fair |
+| Adults | - | unchanged | [GN] agrees on Crookedstar, Leopardfur, Blackclaw (apprentice Heavypaw), Stonefur (gray, battle-scarred ears), Silverstream (silver tabby), Mistyfoot (queen, "dark gray she-cat"), Graypool (elder, thin gray, patchy fur, scarred muzzle) | good (official) |
+
+Still unconfirmed: Primrosekit's and Pikekit's coats and every kit's eye colour (the litter is described only outside the six novels,
+in Mistystar's Omen and author statements); Shadepaw's eyes; whether Heavypaw and Shadepaw are still apprentices at this moment.

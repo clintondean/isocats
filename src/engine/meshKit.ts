@@ -180,6 +180,20 @@ interface BakeBucket {
   receiveShadow: boolean
 }
 
+// Every baked piece of scenery looks the same to the renderer apart from its vertices, so they
+// share materials; switching material is most of the cost of drawing a small mesh. Whether a mesh
+// receives shadows is built into its shader, so a material must not be shared across that.
+const bakedMaterials = new Map<string, MeshStandardMaterial>()
+function getBakedMaterial(flatShading: boolean, receiveShadow: boolean): MeshStandardMaterial {
+  const key = `${flatShading}|${receiveShadow}`
+  let material = bakedMaterials.get(key)
+  if (!material) {
+    material = new MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading })
+    bakedMaterials.set(key, material)
+  }
+  return material
+}
+
 /**
  * Collapses a group of never-moving, single-material meshes into a few vertex-coloured ones, split
  * into map cells so off-screen scenery is still culled. Scattered undergrowth is thousands of
@@ -233,7 +247,7 @@ export function bakeStaticGroup(source: Group, cellSize = 26): Group {
     geometry.setAttribute('position', new Float32BufferAttribute(bucket.positions, 3))
     geometry.setAttribute('normal', new Float32BufferAttribute(bucket.normals, 3))
     geometry.setAttribute('color', new Float32BufferAttribute(bucket.colors, 3))
-    const mesh = new Mesh(geometry, new MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: key.startsWith('true') }))
+    const mesh = new Mesh(geometry, getBakedMaterial(key.startsWith('true'), bucket.receiveShadow))
     mesh.castShadow = bucket.castShadow
     mesh.receiveShadow = bucket.receiveShadow
     baked.add(mesh)

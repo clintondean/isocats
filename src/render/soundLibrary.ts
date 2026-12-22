@@ -69,7 +69,7 @@ export const SOUND_LIBRARY: Record<SoundCueKey, SoundAssetDefinition> = {
     channel: 'ambient',
     url: resolvePublicAssetUrl('sounds/ambient/thunderstorm.mp3'),
     loop: true,
-    // Thunderclaps must stay at least 6 dB under the quietest alert sting.
+    // The claps in this recording are held under the alerts by the ambience ceiling (AMBIENCE_CEILING_DB in audioMix.ts).
     baseGain: 0.25,
     silentTailSeconds: 30.2,
     minDistance: 0,

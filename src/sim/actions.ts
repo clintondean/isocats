@@ -1226,8 +1226,31 @@ const createPatrolRouteOptions = (cat: CatState, world: SimulationSnapshot, part
   }))
 }
 
-const canJoinPatrolSweep = (cat: CatState): boolean =>
-  cat.lifeState === 'living' && cat.currentAction === null && cat.queue.length === 0 && cat.autonomyMode === 'autonomous'
+// The invited cat answers with a mirrored Patrol Together that ends on the same tick as the
+// leader's. So when the leader sets off, the partner is either still finishing that answer or
+// has, an instant earlier, turned to some new whim of its own. Both count as free to come along.
+const canJoinPatrolSweep = (cat: CatState, leader: CatState): boolean => {
+  if (cat.lifeState !== 'living' || cat.queue.length > 0 || !isLifeStageActionAllowed(cat, PATROL_ROUTE_ACTION_ID)) {
+    return false
+  }
+
+  const current = cat.currentAction
+  if (current === null) {
+    return cat.autonomyMode === 'autonomous'
+  }
+
+  if (current.source === 'social-response') {
+    return current.actionId === 'patrol-together' && current.targetId === leader.id
+  }
+
+  return (
+    current.source === 'ai' &&
+    cat.lastActionId === 'patrol-together' &&
+    current.elapsedMs === 0 &&
+    current.category !== 'prey' &&
+    Math.max(cat.needs.hunger, cat.needs.thirst, cat.needs.fatigue) < AUTONOMY_NEED_THRESHOLDS.queueAt
+  )
+}
 
 const FULL_MEAL_HUNGER_DELTA = -92
 const FULL_MEAL_DIRT_DELTA = 22
@@ -1725,7 +1748,8 @@ const environmentActions: ActionDefinition[] = [
     durationMs: 4200,
     summary: (context) => getActionText(context.world).relaxSummary(context.targetObject?.label),
     reason: (context) => getActionText(context.world).relaxReason(context.cat),
-    isAvailable: (context) => Boolean(context.targetObject),
+    // A rubbish heap shares the rock kind but is no place to rest.
+    isAvailable: (context) => Boolean(context.targetObject) && context.targetObject?.rockVariant !== 'rubbish-heap',
     score: (context) => context.cat.needs.boredom * 0.28 + context.cat.needs.fatigue * 0.34 + context.cat.traits.patience * 0.16,
     cooldownMs: 7000,
     onComplete: (context) => {
@@ -2535,11 +2559,15 @@ const socialActions: ActionDefinition[] = [
       }
 
       const source: ActionSource = context.cat.autonomyMode === 'guided' ? 'player' : 'ai'
-      if (route.length > 1 && context.cat.queue.length === 0) {
+      // Greetings other cats have lined up for this one do not cut the route short; only real errands do.
+      if (route.length > 1 && context.cat.queue.every((queued) => queued.source === 'social-response')) {
         context.cat.queue.push(...route.slice(1).map((option) => createActionInstance(option, source)))
       }
 
-      if (context.targetCat && canJoinPatrolSweep(context.targetCat)) {
+      if (context.targetCat && canJoinPatrolSweep(context.targetCat, context.cat)) {
+        if (context.targetCat.currentAction?.source === 'ai') {
+          context.targetCat.currentAction = null
+        }
         const partnerRoute = createPatrolRouteOptions(context.targetCat, context.world, context.cat)
         context.targetCat.queue.push(...partnerRoute.map((option) => createActionInstance(option, 'ai')))
         context.targetCat.recentThought = `${context.cat.name} draws them into a broader patrol arc.`
@@ -2696,7 +2724,9 @@ const listInteractionDefinitions = (target: WorldTargetRef, world: SimulationSna
         return []
       }
 
-      return environmentActions.filter((definition) => definition.targetKinds?.includes(targetObject.kind))
+      return environmentActions.filter(
+        (definition) => definition.targetKinds?.includes(targetObject.kind) && !(definition.id === 'relax-riverside' && targetObject.rockVariant === 'rubbish-heap'),
+      )
     }
     case 'prey': {
       const targetPrey = findPrey(world, target.id)

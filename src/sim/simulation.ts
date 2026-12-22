@@ -5946,12 +5946,14 @@ export class Simulation {
 }
 
 function averageTension(cat: CatState): number {
-  const values = Object.values(cat.relationships)
-  if (values.length === 0) {
-    return 0
+  const relationships = cat.relationships
+  let sum = 0
+  let count = 0
+  for (const otherId in relationships) {
+    sum += relationships[otherId].tension
+    count += 1
   }
-
-  return values.reduce((sum, relationship) => sum + relationship.tension, 0) / values.length
+  return count === 0 ? 0 : sum / count
 }
 
 function updateInjuryRecords(cat: CatState, scale: number): void {

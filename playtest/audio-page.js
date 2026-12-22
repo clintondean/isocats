@@ -32,5 +32,34 @@ window.AudioLab = (() => {
     const dbg = m.getDebugSnapshot(); m.dispose(); Math.random = rnd; const played = dbg.territory?.played ?? []; const out = { ...analyse(buf, alert ? 0 : 10), ms: Math.round(ms), calls: played.length, perMin: +(played.length / seconds * 60).toFixed(1), minGap: +Math.min(...played.slice(1).map((p, i) => p.at - played[i].at)).toFixed(1), kinds: played.reduce((a, p) => (a[p.kind] = (a[p.kind] ?? 0) + 1, a), {}), levels: dbg.territory?.beds, water: dbg.ambient }
     if (keep) out.buf = buf; return out
   }
-  return { render, analyse, SR, db, seeded }
+  // Loudest `win`-second stretch of a buffer between two times: its RMS (both channels) and where it starts.
+  function loudest(buf, from, to, win = 0.4) {
+    const L = buf.getChannelData(0), R = buf.getChannelData(Math.min(1, buf.numberOfChannels - 1)), hop = Math.floor(SR * 0.05), n = Math.floor(SR * win); let best = 0, at = from
+    for (let s = Math.floor(from * SR); s + n <= Math.min(L.length, Math.floor(to * SR)); s += hop) { let q = 0; for (let i = s; i < s + n; i++) q += L[i] ** 2 + R[i] ** 2; if (q > best) { best = q; at = s / SR } }
+    return { rms: Math.sqrt(best / n / 2), at }
+  }
+  const stingCache = {}
+  /**
+   * How far each alert stands above the loudest background moment it could land on.
+   * 1. Renders the scene with no alert and finds its loudest 0.4 s.
+   * 2. Renders each sting alone and takes its loudest 0.4 s.
+   * 3. Renders the scene again with the sting fired on that loudest moment but the Alerts slider at 0,
+   *    so what is left is exactly the background the player hears under the sting (ducked, limited).
+   * headroom = 2 minus 3, in dB. `open` is 2 minus 1: the sting against the background with no ducking at all.
+   */
+  async function headroom({ clan, scene = 'storm', zoom = 0.58, seed = 7, seconds = 60, kinds, settings = {} }) {
+    const base = { clan, seed, zoom, settings, time: scene === 'night' ? 0 : 12, season: 'greenleaf', storm: scene === 'storm' }
+    const bg = await render({ ...base, seconds, keep: true }); const pk = loudest(bg.buf, 8, seconds - 2.5)
+    const out = { clan, scene, zoom, bgRms: bg.rms, bgLoudest: db(pk.rms), bgLoudestAt: +pk.at.toFixed(2), bgSamplePeak: bg.peak, alerts: {} }
+    for (const kind of kinds) {
+      const key = kind + JSON.stringify(settings)
+      if (!stingCache[key]) { const a = await render({ clan, seconds: 4, time: 12, season: 'greenleaf', only: 'alert', alert: kind, alertAt: 1, keep: true, settings }); stingCache[key] = { lvl: loudest(a.buf, 0.9, 4).rms, peak: a.peak } }
+      const alertAt = Math.max(1, Math.floor((pk.at - 0.1) * 4) / 4)
+      const d = await render({ ...base, seconds: Math.ceil(alertAt + 3), alert: kind, alertAt, keep: true, settings: { ...settings, alertsVolume: 0 } })
+      const under = loudest(d.buf, alertAt, alertAt + 1.5)
+      out.alerts[kind] = { sting: db(stingCache[key].lvl), under: db(under.rms), headroom: +(db(stingCache[key].lvl) - db(under.rms)).toFixed(1), open: +(db(stingCache[key].lvl) - db(pk.rms)).toFixed(1) }
+    }
+    return out
+  }
+  return { render, analyse, headroom, loudest, SR, db, seeded }
 })()

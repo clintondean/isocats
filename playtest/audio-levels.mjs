@@ -1,15 +1,23 @@
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
 const [mode, ...clans] = process.argv.slice(2)
-setTimeout(() => { console.log(mode, clans.join(), 'WATCHDOG: gave up'); browser.close().catch(() => {}).finally(() => process.exit(3)) }, 75000).unref()
+setTimeout(() => { console.log(mode, clans.join(), 'WATCHDOG: gave up'); browser.close().catch(() => {}).finally(() => process.exit(3)) }, mode === 'alerts' ? 540000 : 75000).unref()
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 try {
-  const page = await browser.newPage(); await page.routeWebSocket(/.*/, () => {}); await page.goto('http://127.0.0.1:4173/isocats/', { waitUntil: 'domcontentloaded' })
+  const page = await browser.newPage(); await page.routeWebSocket(/.*/, () => {}); await page.goto(`http://127.0.0.1:${process.env.PORT ?? 4173}/isocats/`, { waitUntil: 'domcontentloaded' })
   await page.addScriptTag({ content: fs.readFileSync(new URL('./audio-page.js', import.meta.url), 'utf8') })
   const R = (o) => page.evaluate((x) => window.AudioLab.render(x), o)
   for (const clan of clans) {
     if (mode === 'storm') { const r = await R({ clan, seconds: 90, seed: 7, time: 12, season: 'greenleaf', storm: true }); console.log(clan, 'storm rms', r.rms, 'dBA', r.dBA, 'peak', r.peak, `sec[${r.secLo}..${r.secHi}]`) }
     if (mode === 'night') { const r = await R({ clan, seconds: 120, seed: 7, time: 0, season: 'greenleaf' }); console.log(clan, 'night rms', r.rms, 'dBA', r.dBA, 'peak', r.peak, 'calls/min', r.perMin) }
+    // alerts: every sting against the loudest moment of a storm, a day and a night, zoomed right out, at the default zoom and right in.
+    if (mode === 'alerts') for (const scene of (process.env.SCENES ?? 'storm,day,night').split(',')) for (const zoom of (process.env.ZOOMS ?? '0.17,0.58,2.4').split(',').map(Number)) {
+      const kinds = (process.env.KINDS ?? 'chime,birth,ceremony,storm-clear,pulse,storm,falling,raid,death').split(',')
+      const r = await page.evaluate((x) => window.AudioLab.headroom(x), { clan, scene, zoom, kinds, settings: process.env.MAXED ? { masterVolume: 1, ambientVolume: 1, alertsVolume: 1 } : {} })
+      const worst = Math.min(...kinds.map((k) => r.alerts[k].headroom))
+      console.log(`${clan} ${scene} zoom ${zoom}: background rms ${r.bgRms} loudest 0.4s ${r.bgLoudest} (at ${r.bgLoudestAt}s) sample peak ${r.bgSamplePeak} | worst headroom ${worst} dB ${worst >= 6 ? 'ok' : 'UNDER 6 dB'}`)
+      console.log('   ' + kinds.map((k) => `${k} ${r.alerts[k].sting}/${r.alerts[k].under}=+${r.alerts[k].headroom} (open ${r.alerts[k].open})`).join(' | '))
+    }
     if (mode === 'max') { const r = await R({ clan, seconds: 60, seed: 5, time: 12, season: 'leafbare', storm: true, zoom: 2.4, settings: { masterVolume: 1, ambientVolume: 1, alertsVolume: 1 }, alert: 'raid', alertAt: 52.54 }); console.log(clan, 'STORM+MAX+raid peak', r.peak) }
   }
   if (mode === 'stop') console.log(await page.evaluate(async () => {

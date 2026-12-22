@@ -677,6 +677,11 @@ const FIELD_NEIGHBOURS = [
   [-1, -1, 7],
 ] as const
 
+const FIELD_NEIGHBOUR_OFFSETS = FIELD_NEIGHBOURS.map(([columnStep, rowStep]) => columnStep * FIELD_SPAN_Z + rowStep)
+const FIELD_NEIGHBOUR_COLUMN_OFFSETS = FIELD_NEIGHBOURS.map(([columnStep]) => columnStep * FIELD_SPAN_Z)
+const FIELD_NEIGHBOUR_ROW_OFFSETS = FIELD_NEIGHBOURS.map(([, rowStep]) => rowStep)
+const FIELD_NEIGHBOUR_LENGTHS = FIELD_NEIGHBOURS.map(([, , length]) => length)
+
 const fieldPoint = (cell: number): GroundPoint => ({
   x: SKYCLAN_MIN_X + Math.floor(cell / FIELD_SPAN_Z) * FIELD_STEP,
   z: RASTER_MIN_Z + (cell % FIELD_SPAN_Z) * FIELD_STEP,
@@ -743,45 +748,45 @@ const findOpenCells = (point: GroundPoint): number[] => {
     .map((entry) => entry.cell)
 }
 
-const fieldsByDestination = new Map<string, Uint16Array>()
-const getFieldTo = (destination: GroundPoint): Uint16Array => {
+/**
+ * Walking distances to one destination, worked out only as far as they have been asked for.
+ *
+ * A full map of distances takes a couple of milliseconds, and a new one is needed whenever a cat
+ * heads somewhere new. Most trips are short, so the map is grown outward from the destination
+ * and stopped once it reaches the walker; a later, longer trip to the same place carries on
+ * from where it stopped. Every distance up to `settled` is final, which is all a route reads.
+ */
+interface RouteField {
+  readonly distances: Uint16Array
+  /** Steps cost at most 14, so fifteen rotating buckets stand in for a priority queue. */
+  readonly buckets: number[][]
+  /** Cells queued and not yet dealt with. Zero means the whole map is done. */
+  waiting: number
+  /** The next distance to deal with; every cell closer than this is final. */
+  next: number
+}
+
+const fieldsByDestination = new Map<string, RouteField>()
+const getFieldTo = (destination: GroundPoint): RouteField => {
   const seeds = findOpenCells(destination)
   const key = seeds.join()
   const known = fieldsByDestination.get(key)
   if (known) {
+    // Kept in order of last use, so the fields dropped first are the ones nobody walks to any more.
+    fieldsByDestination.delete(key)
+    fieldsByDestination.set(key, known)
     return known
   }
 
-  const costs = getFieldCosts()
-  const field = new Uint16Array(costs.length).fill(FIELD_UNREACHED)
-  // Steps cost at most 14, so fifteen rotating buckets stand in for a priority queue.
-  const buckets: number[][] = Array.from({ length: 15 }, () => [])
-  for (const seed of seeds) {
-    field[seed] = 0
-    buckets[0].push(seed)
+  const field: RouteField = {
+    distances: new Uint16Array(getFieldCosts().length).fill(FIELD_UNREACHED),
+    buckets: Array.from({ length: 15 }, () => []),
+    waiting: seeds.length,
+    next: 0,
   }
-  let waiting = seeds.length
-  for (let distance = 0; waiting > 0; distance += 1) {
-    const bucket = buckets[distance % 15]
-    for (const cell of bucket) {
-      if (field[cell] !== distance) {
-        continue
-      }
-      for (const [columnStep, rowStep, length] of FIELD_NEIGHBOURS) {
-        const next = cell + columnStep * FIELD_SPAN_Z + rowStep
-        if (!costs[next] || (length === 7 && (!costs[cell + columnStep * FIELD_SPAN_Z] || !costs[cell + rowStep]))) {
-          continue
-        }
-        const total = distance + length * costs[next]
-        if (total < field[next]) {
-          field[next] = total
-          buckets[total % 15].push(next)
-          waiting += 1
-        }
-      }
-    }
-    waiting -= bucket.length
-    bucket.length = 0
+  for (const seed of seeds) {
+    field.distances[seed] = 0
+    field.buckets[0].push(seed)
   }
 
   if (fieldsByDestination.size >= ROUTE_FIELD_LIMIT) {
@@ -791,26 +796,69 @@ const getFieldTo = (destination: GroundPoint): Uint16Array => {
   return field
 }
 
+/** Grows a field until the nearest of `cells` has its final distance, and returns that cell (-1 if none can be reached). */
+const settleFieldAt = (field: RouteField, cells: readonly number[]): number => {
+  const costs = getFieldCosts()
+  const distances = field.distances
+  for (;;) {
+    let nearest = -1
+    for (const cell of cells) {
+      if (distances[cell] < FIELD_UNREACHED && (nearest < 0 || distances[cell] < distances[nearest])) {
+        nearest = cell
+      }
+    }
+    if (field.waiting <= 0 || (nearest >= 0 && distances[nearest] < field.next)) {
+      return nearest
+    }
+
+    const distance = field.next
+    const bucket = field.buckets[distance % 15]
+    for (let index = 0; index < bucket.length; index += 1) {
+      const cell = bucket[index]
+      if (distances[cell] !== distance) {
+        continue
+      }
+      // Plain indexed loop over flat tables: this is the innermost loop of all route-finding.
+      for (let neighbour = 0; neighbour < 8; neighbour += 1) {
+        const next = cell + FIELD_NEIGHBOUR_OFFSETS[neighbour]
+        const length = FIELD_NEIGHBOUR_LENGTHS[neighbour]
+        if (!costs[next] || (length === 7 && (!costs[cell + FIELD_NEIGHBOUR_COLUMN_OFFSETS[neighbour]] || !costs[cell + FIELD_NEIGHBOUR_ROW_OFFSETS[neighbour]]))) {
+          continue
+        }
+        const total = distance + length * costs[next]
+        if (total < distances[next]) {
+          distances[next] = total
+          field.buckets[total % 15].push(next)
+          field.waiting += 1
+        }
+      }
+    }
+    field.waiting -= bucket.length
+    bucket.length = 0
+    field.next = distance + 1
+  }
+}
+
 const findRouteLeg = (from: GroundPoint, to: GroundPoint): GroundPoint | null => {
   const costs = getFieldCosts()
-  const field = getFieldTo(to)
-  let cell = -1
-  for (const candidate of findOpenCells(from)) {
-    if (field[candidate] < FIELD_UNREACHED && (cell < 0 || field[candidate] < field[cell])) {
-      cell = candidate
-    }
-  }
+  const route = getFieldTo(to)
+  let cell = settleFieldAt(route, findOpenCells(from))
   if (cell < 0) {
     return null
   }
+  // Everything the walk downhill reads is closer than the start, so it is final.
+  const field = route.distances
 
   let leg = fieldPoint(cell)
   let hidden = 0
   for (let step = 0; step < 90 && field[cell] > 0 && hidden < 6; step += 1) {
     let best = cell
-    for (const [columnStep, rowStep, length] of FIELD_NEIGHBOURS) {
-      const next = cell + columnStep * FIELD_SPAN_Z + rowStep
-      if (field[next] < field[best] && (length === 5 || (costs[cell + columnStep * FIELD_SPAN_Z] && costs[cell + rowStep]))) {
+    for (let neighbour = 0; neighbour < 8; neighbour += 1) {
+      const next = cell + FIELD_NEIGHBOUR_OFFSETS[neighbour]
+      if (
+        field[next] < field[best] &&
+        (FIELD_NEIGHBOUR_LENGTHS[neighbour] === 5 || (costs[cell + FIELD_NEIGHBOUR_COLUMN_OFFSETS[neighbour]] && costs[cell + FIELD_NEIGHBOUR_ROW_OFFSETS[neighbour]]))
+      ) {
         best = next
       }
     }

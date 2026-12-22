@@ -2,7 +2,7 @@
 # usage: bash slot.sh browser|cpu <timeoutSeconds> <command...>   Waits for a free slot, then runs the command.
 kind=$1; limit=$2; shift 2
 case $kind in browser) max=1;; cpu) max=2;; *) echo "browser|cpu"; exit 2;; esac
-base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/slots"; mkdir -p "$base"
+base="${SLOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/slots}"; mkdir -p "$base"
 waited=0
 while :; do
   for n in $(seq 1 $max); do

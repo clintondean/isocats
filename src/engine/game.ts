@@ -7,9 +7,11 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  GreaterDepth,
   Float32BufferAttribute,
   Group,
   HemisphereLight,
+  InstancedMesh,
   MathUtils,
   Mesh,
   type Material,
@@ -86,6 +88,7 @@ import type {
   TerrainPoolWaterFeatureDescriptor,
   TerrainStreamWaterFeatureDescriptor,
   TerrainStripLandformDescriptor,
+  TerrainWaterFeatureDescriptor,
 } from '../world/clanWorld'
 import { getClanWorldProvider } from '../world/clanWorldRegistry'
 import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from '../world/layoutConstants'
@@ -95,6 +98,10 @@ import { createDenGeometry, createNestRingGeometry, DenShelter } from './dens'
 import { createDerelictBarnGeometry } from './barn'
 import { createRubbishHeapGeometry } from './rubbish'
 import { bakeStaticGroup, blendColors } from './meshKit'
+import { bakeRigidParts } from './meshBake'
+import { type CatActivity, type CatFacePose, type CatMotionState, type TailPose, createCatMotionState, poseCat } from './catAnimation'
+import { type CatModel, type CatModelStage, CAT_PROPORTIONS, buildCatModel, fitTailMarkings, getCatModelStage } from './catModel'
+import { BATCHED_PART_LAYER, PartBatch, updateVisibleWorldMatrices } from './partBatch'
 import { poseRat, RatKit, RatPackVisual, type RatParts } from './rats'
 
 type DragMode = 'rotate' | 'pan' | null
@@ -289,6 +296,10 @@ const TESTABLE_PREY_ACTIONS: ReadonlyArray<{
 
 interface CatVisual {
   root: Group
+  model: CatModel
+  motion: CatMotionState
+  /** The life stage the model was built for; a kit that grows up gets a new model. */
+  stage: CatModelStage
   body: Mesh
   chest: Mesh
   rump: Mesh
@@ -395,7 +406,8 @@ interface EventAlertState extends MajorEvent {
 }
 
 interface ThunderstormRainDrop {
-  mesh: Mesh<BoxGeometry, MeshStandardMaterial>
+  /** Where the drop is. Not drawn itself: every drop is one instance of a single mesh. */
+  mesh: Object3D
   speed: number
   driftX: number
   driftZ: number
@@ -406,29 +418,12 @@ interface DepthSortable {
   position: { x: number; y: number; z: number }
 }
 
-interface TailPose {
-  basePitch: number
-  baseYaw: number
-  tipPitch: number
-  tipYaw: number
-}
-
 interface FrogHopPose {
   lift: number
   crouch: number
   stretch: number
   pitch: number
   roll: number
-}
-
-interface CatFacePose {
-  headPitch: number
-  headRoll: number
-  eyeOpen: number
-  browTilt: number
-  browLift: number
-  earPitch: number
-  earSplay: number
 }
 
 interface StatusIndicatorVisual {
@@ -483,6 +478,35 @@ function formatTargetKindLabel(value: string): string {
     .split('-')
     .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
     .join(' ')
+}
+
+/**
+ * What kind of thing an object is, for the player. Several landmarks borrow another kind's
+ * behaviour (a rubbish heap is a 'lookout-rock', a fence is a 'reed-marker'), so the raw kind
+ * would misname them.
+ */
+function formatObjectKindLabel(object: WorldObject, clanId: ClanId): string {
+  if (object.kind === 'lookout-rock') {
+    if (object.rockVariant === 'rubbish-heap') {
+      return 'Rubbish Heap'
+    }
+    return object.id.includes('cave') ? 'Cave' : 'Lookout Rock'
+  }
+  if (object.kind === 'reed-marker') {
+    switch (object.markerVariant) {
+      case 'twoleg-barn':
+        return 'Twoleg Barn'
+      case 'fence-line':
+        // The same low barrier model also marks a few verges and tunnels.
+        return /fence/i.test(object.label) ? 'Fence' : 'Landmark'
+      case 'bramble-wall':
+        return 'Thorn Barrier'
+      default:
+        // Only RiverClan's markers are stands of reeds; elsewhere they are scent lines and paths.
+        return clanId === 'river' ? 'Reed Marker' : 'Landmark'
+    }
+  }
+  return formatTargetKindLabel(object.kind)
 }
 
 function describePrey(prey: PreyState, content: ClanContentProvider): string {
@@ -760,7 +784,6 @@ const SHORELINE_BANK_RADIAL_SEGMENTS = 7
 const SHORELINE_BANK_ANGLE_SEGMENTS = 192
 const STRIP_SHORELINE_INSET = 4.8
 const STRIP_SHORELINE_OUTSET = 0.2
-const STRIP_SHORELINE_DEPTH_SEGMENTS = 8
 const STRIP_LANDFORM_TARGET_SPACING = 0.35
 const SHORELINE_LAP_INNER_BLEND = 0.62
 const SHORELINE_LAP_OUTER_BLEND = 0.94
@@ -768,8 +791,21 @@ const SHORELINE_LAP_BLEND_SWAY = 0.045
 const SHORELINE_LAP_VERTICAL_LIFT = 0.08
 const SHORELINE_LAP_SPEED = 0.00022
 const SHORELINE_LAP_RADIAL_SEGMENTS = 5
+const SHORELINE_LAP_UPDATE_INTERVAL_MS = 80
+const MAX_PIXEL_RATIO = 2
+const RESOLUTION_CHECK_INTERVAL_MS = 1500
+/** Loading and the first shader builds are slow for reasons resolution cannot fix. */
+const RESOLUTION_WARM_UP_MS = 8000
+/** Frames slower than this (about 42 a second) for two checks running prompt a drop in resolution. */
+const RESOLUTION_SLOW_FRAME_MS = 24
+const RESOLUTION_STEP = 0.25
+const RESOLUTION_RETRY_AFTER_MS = 120_000
 const THUNDERSTORM_RAIN_COLOR = 0xd7e2ec
-const THUNDERSTORM_RAIN_DROP_COUNT = 120
+const THUNDERSTORM_RAIN_DROP_COUNT = 240
+// Rain falls only over what the camera can see, so the drops are not spread thin across the whole territory.
+const THUNDERSTORM_RAIN_MIN_SPAN = 20
+const THUNDERSTORM_RAIN_VIEW_MARGIN = 1.7
+const THUNDERSTORM_RAIN_REFERENCE_SPAN = 40
 const THUNDERSTORM_RAIN_TOP = LAND_SURFACE_Y + 14
 const THUNDERSTORM_RAIN_BOTTOM = SHALLOW_WATER_Y - 0.8
 const THUNDERSTORM_RAIN_SWAY_SPEED = 0.0018
@@ -877,6 +913,10 @@ const FLAT_TOP_ROCK_OUTLINE_FACTORS = [1.02, 0.91, 1.08, 0.96, 1.13, 0.88, 1.04,
 const WATER_FEATURE_SEGMENT_LENGTH = 1.55 * WORLD_LAYOUT_SCALE
 const WATER_FEATURE_POOL_ANGLE_SEGMENTS = 40
 const WATER_FEATURE_POOL_RADIAL_SEGMENTS = 8
+const WATER_BANK_GROUND_SINK = 2
+// The bank mesh cuts corners a little at a stream's bends, so "under the bank" starts this far in.
+const WATER_BANK_GROUND_SINK_INSET = 0.15
+const WATER_BANK_WATERLINE_GAP = 0.03
 
 function createIslandGeometry(topRadius: number, bottomRadius: number, height: number, terrain: ClanWorldTerrainProvider): CylinderGeometry {
   const geometry = new CylinderGeometry(topRadius, bottomRadius, height, ISLAND_EDGE_SEGMENTS)
@@ -1078,19 +1118,58 @@ function createShorelineLapGeometry(timeMs: number, terrain: ClanWorldTerrainPro
   return geometry
 }
 
-function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, terrain: ClanWorldTerrainProvider): BufferGeometry {
-  const geometry = new BufferGeometry()
-  const positions: number[] = []
-  const indices: number[] = []
-  const colors: number[] = []
+function getStripLandformGridSize(landform: TerrainStripLandformDescriptor): { xSegments: number; zSegments: number } {
   const xSpan = Math.max(landform.maxX - landform.minX, 0.0001)
   let maxZSpan = 0.0001
   for (let probeIndex = 0; probeIndex <= 16; probeIndex += 1) {
     const probeX = MathUtils.lerp(landform.minX, landform.maxX, probeIndex / 16)
     maxZSpan = Math.max(maxZSpan, Math.abs(landform.getNorthEdgeZ(probeX) - landform.getSouthEdgeZ(probeX)))
   }
-  const xSegments = MathUtils.clamp(Math.ceil(xSpan / STRIP_LANDFORM_TARGET_SPACING), 112, 480)
-  const zSegments = MathUtils.clamp(Math.ceil(maxZSpan / STRIP_LANDFORM_TARGET_SPACING), 18, 360)
+  return {
+    xSegments: MathUtils.clamp(Math.ceil(xSpan / STRIP_LANDFORM_TARGET_SPACING), 112, 480),
+    zSegments: MathUtils.clamp(Math.ceil(maxZSpan / STRIP_LANDFORM_TARGET_SPACING), 18, 360),
+  }
+}
+
+/**
+ * How far inside a stream or pool bank's footprint a point lies (negative or zero when outside).
+ * Ground well inside is hidden by the bank mesh, which lets createStripLandformGeometry sink it.
+ */
+function getDepthInsideWaterBank(x: number, z: number, features: readonly TerrainWaterFeatureDescriptor[]): number {
+  let depthInsideBank = Number.NEGATIVE_INFINITY
+  for (const feature of features) {
+    if (feature.kind === 'pool') {
+      const normalizedDistance = Math.hypot((x - feature.center.x) / feature.bankRadiusX, (z - feature.center.z) / feature.bankRadiusZ)
+      depthInsideBank = Math.max(depthInsideBank, (1 - normalizedDistance) * Math.min(feature.bankRadiusX, feature.bankRadiusZ))
+      continue
+    }
+
+    const lastSegment = feature.points.length - 2
+    for (let segment = 0; segment <= lastSegment; segment += 1) {
+      const start = feature.points[segment]
+      const end = feature.points[segment + 1]
+      const segmentX = end.x - start.x
+      const segmentZ = end.z - start.z
+      const along = ((x - start.x) * segmentX + (z - start.z) * segmentZ) / Math.max(segmentX * segmentX + segmentZ * segmentZ, 0.0001)
+      // The bank mesh stops square at the stream's ends, so ground past them is not under it.
+      if ((segment === 0 && along < 0) || (segment === lastSegment && along > 1)) {
+        continue
+      }
+      const clampedAlong = MathUtils.clamp(along, 0, 1)
+      const distance = Math.hypot(x - (start.x + segmentX * clampedAlong), z - (start.z + segmentZ * clampedAlong))
+      depthInsideBank = Math.max(depthInsideBank, feature.bankHalfWidth - distance)
+    }
+  }
+
+  return depthInsideBank
+}
+
+function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, terrain: ClanWorldTerrainProvider): BufferGeometry {
+  const geometry = new BufferGeometry()
+  const positions: number[] = []
+  const indices: number[] = []
+  const colors: number[] = []
+  const { xSegments, zSegments } = getStripLandformGridSize(landform)
 
   for (let xIndex = 0; xIndex <= xSegments; xIndex += 1) {
     const xBlend = xIndex / xSegments
@@ -1127,10 +1206,39 @@ function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, t
     }
   }
 
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  const positionAttribute = new Float32BufferAttribute(positions, 3)
+  geometry.setAttribute('position', positionAttribute)
   geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
+  // Light the ground by its real shape, then sink it where a stream or pool bank hides it. The
+  // bank covers that ground on its own grid, and no lift or depth offset keeps two grids apart
+  // where the ground steps (a water's edge, a ford, a hollow wall), so the hidden ground is moved
+  // out of the way instead. A vertex sinks only if all its neighbours are under the bank too, so
+  // every triangle that reaches out from under the bank keeps its real shape. Drawing only: cats
+  // and objects still stand on the real surface height, which the bank follows.
   geometry.computeVertexNormals()
+  const waterFeatures = terrain.waterFeatures ?? []
+  if (waterFeatures.length > 0) {
+    const underBank = new Uint8Array(positionAttribute.count)
+    for (let vertexIndex = 0; vertexIndex < positionAttribute.count; vertexIndex += 1) {
+      const depth = getDepthInsideWaterBank(positionAttribute.getX(vertexIndex), positionAttribute.getZ(vertexIndex), waterFeatures)
+      underBank[vertexIndex] = depth > WATER_BANK_GROUND_SINK_INSET ? 1 : 0
+    }
+    for (let xIndex = 1; xIndex < xSegments; xIndex += 1) {
+      for (let zIndex = 1; zIndex < zSegments; zIndex += 1) {
+        let hidden = true
+        for (let xStep = -1; xStep <= 1 && hidden; xStep += 1) {
+          for (let zStep = -1; zStep <= 1 && hidden; zStep += 1) {
+            hidden = underBank[(xIndex + xStep) * rowStride + zIndex + zStep] === 1
+          }
+        }
+        if (hidden) {
+          const vertexIndex = xIndex * rowStride + zIndex
+          positionAttribute.setY(vertexIndex, positionAttribute.getY(vertexIndex) - WATER_BANK_GROUND_SINK)
+        }
+      }
+    }
+  }
   return geometry
 }
 
@@ -1138,30 +1246,61 @@ function createStripSouthShorelineGeometry(
   landform: TerrainStripLandformDescriptor,
   terrain: ClanWorldTerrainProvider,
 ): BufferGeometry {
+  // The sand lies on the landform's own vertices (same columns, same rows), so the two surfaces are
+  // parallel and the ground cannot cut through it where the shore humps up, as at the crossing.
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
-  const xSegments = MathUtils.clamp(Math.ceil((landform.maxX - landform.minX) / STRIP_LANDFORM_TARGET_SPACING), 128, 320)
+  const { xSegments, zSegments } = getStripLandformGridSize(landform)
+  let minRowSpacing = Number.POSITIVE_INFINITY
+  for (let xIndex = 0; xIndex <= xSegments; xIndex += 1) {
+    const x = MathUtils.lerp(landform.minX, landform.maxX, xIndex / xSegments)
+    minRowSpacing = Math.min(minRowSpacing, Math.abs(landform.getNorthEdgeZ(x) - landform.getSouthEdgeZ(x)) / zSegments)
+  }
+  const sandRows = Math.min(zSegments, Math.ceil(STRIP_SHORELINE_INSET / Math.max(minRowSpacing, 0.0001)))
+  const liftAt = (depth: number): number =>
+    MathUtils.lerp(0.015, 0.08, MathUtils.clamp((depth + STRIP_SHORELINE_OUTSET) / (STRIP_SHORELINE_INSET + STRIP_SHORELINE_OUTSET), 0, 1))
 
   for (let xIndex = 0; xIndex <= xSegments; xIndex += 1) {
-    const xBlend = xIndex / xSegments
-    const x = MathUtils.lerp(landform.minX, landform.maxX, xBlend)
+    const x = MathUtils.lerp(landform.minX, landform.maxX, xIndex / xSegments)
     const southEdgeZ = landform.getSouthEdgeZ(x)
+    const northEdgeZ = landform.getNorthEdgeZ(x)
+    const inward = northEdgeZ < southEdgeZ ? -1 : 1
+    const outerZ = southEdgeZ - inward * STRIP_SHORELINE_OUTSET
+    positions.push(x, terrain.getSurfaceHeight(x, outerZ) + liftAt(-STRIP_SHORELINE_OUTSET), outerZ)
 
-    for (let depthIndex = 0; depthIndex <= STRIP_SHORELINE_DEPTH_SEGMENTS; depthIndex += 1) {
-      const depthBlend = MathUtils.smoothstep(depthIndex / STRIP_SHORELINE_DEPTH_SEGMENTS, 0, 1)
-      const z = MathUtils.lerp(southEdgeZ + STRIP_SHORELINE_OUTSET, southEdgeZ - STRIP_SHORELINE_INSET, depthBlend)
-      const y = terrain.getSurfaceHeight(x, z) + MathUtils.lerp(0.015, 0.08, depthBlend)
-      positions.push(x, y, z)
+    let previousZ = southEdgeZ
+    let previousY = terrain.getSurfaceHeight(x, southEdgeZ)
+    let innerEdge: [number, number, number] | null = null
+    for (let rowIndex = 0; rowIndex <= sandRows; rowIndex += 1) {
+      const rowZ = MathUtils.lerp(southEdgeZ, northEdgeZ, rowIndex / zSegments)
+      const rowY = terrain.getSurfaceHeight(x, rowZ)
+      const rowDepth = Math.abs(rowZ - southEdgeZ)
+      if (innerEdge) {
+        positions.push(...innerEdge)
+        continue
+      }
+      if (rowDepth <= STRIP_SHORELINE_INSET) {
+        positions.push(x, rowY + liftAt(rowDepth), rowZ)
+        previousZ = rowZ
+        previousY = rowY
+        continue
+      }
+
+      // Past the sand's inner edge: stop on the ground's own slope between its last two rows.
+      const previousDepth = Math.abs(previousZ - southEdgeZ)
+      const blend = MathUtils.clamp((STRIP_SHORELINE_INSET - previousDepth) / Math.max(rowDepth - previousDepth, 0.0001), 0, 1)
+      innerEdge = [x, MathUtils.lerp(previousY, rowY, blend) + liftAt(STRIP_SHORELINE_INSET), MathUtils.lerp(previousZ, rowZ, blend)]
+      positions.push(...innerEdge)
     }
   }
 
-  const rowStride = STRIP_SHORELINE_DEPTH_SEGMENTS + 1
+  const rowStride = sandRows + 2
   for (let xIndex = 0; xIndex < xSegments; xIndex += 1) {
     const rowStart = xIndex * rowStride
     const nextRowStart = (xIndex + 1) * rowStride
 
-    for (let depthIndex = 0; depthIndex < STRIP_SHORELINE_DEPTH_SEGMENTS; depthIndex += 1) {
+    for (let depthIndex = 0; depthIndex < rowStride - 1; depthIndex += 1) {
       const a = rowStart + depthIndex
       const b = nextRowStart + depthIndex
       const c = nextRowStart + depthIndex + 1
@@ -1243,12 +1382,28 @@ function createStreamWaterFeatureGeometry(
   feature: TerrainStreamWaterFeatureDescriptor,
   halfWidth: number,
   resolveY: (x: number, z: number, center: Pick<Vector3Like, 'x' | 'z'>) => number,
+  // Banks follow the ground, so they are sampled as finely as it is; flat water needs few vertices.
+  followsGround = false,
+  // Half-width of the water lying on this bank. The bank gets a line of vertices just either side
+  // of that edge, so its rise from the stream bed starts at the waterline, not somewhere under the water.
+  waterEdgeHalfWidth?: number,
 ): BufferGeometry {
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
-  const sampledPoints = sampleWaterFeaturePoints(feature.points, Math.max(WATER_FEATURE_SEGMENT_LENGTH, halfWidth * 0.72))
-  const widthSegments = MathUtils.clamp(Math.ceil((halfWidth * 2) / STRIP_LANDFORM_TARGET_SPACING), 2, 16)
+  const sampledPoints = sampleWaterFeaturePoints(
+    feature.points,
+    followsGround ? STRIP_LANDFORM_TARGET_SPACING : Math.max(WATER_FEATURE_SEGMENT_LENGTH, halfWidth * 0.72),
+  )
+  const evenWidthSegments = MathUtils.clamp(Math.ceil((halfWidth * 2) / STRIP_LANDFORM_TARGET_SPACING), 2, followsGround ? 64 : 16)
+  const widthBlends = Array.from({ length: evenWidthSegments + 1 }, (_, widthIndex) => (widthIndex / evenWidthSegments) * 2 - 1)
+  if (waterEdgeHalfWidth !== undefined && waterEdgeHalfWidth + WATER_BANK_WATERLINE_GAP < halfWidth) {
+    for (const edge of [waterEdgeHalfWidth - WATER_BANK_WATERLINE_GAP, waterEdgeHalfWidth + WATER_BANK_WATERLINE_GAP]) {
+      widthBlends.push(-edge / halfWidth, edge / halfWidth)
+    }
+    widthBlends.sort((left, right) => left - right)
+  }
+  const widthSegments = widthBlends.length - 1
 
   for (let index = 0; index < sampledPoints.length; index += 1) {
     const center = sampledPoints[index]
@@ -1267,8 +1422,7 @@ function createStreamWaterFeatureGeometry(
     const normalX = -tangentZ / tangentLength
     const normalZ = tangentX / tangentLength
 
-    for (let widthIndex = 0; widthIndex <= widthSegments; widthIndex += 1) {
-      const widthBlend = (widthIndex / widthSegments) * 2 - 1
+    for (const widthBlend of widthBlends) {
       const x = center.x + normalX * halfWidth * widthBlend
       const z = center.z + normalZ * halfWidth * widthBlend
       positions.push(x, resolveY(x, z, center), z)
@@ -1301,28 +1455,36 @@ function createPoolWaterFeatureGeometry(
   radiusX: number,
   radiusZ: number,
   resolveY: (x: number, z: number, center: Pick<Vector3Like, 'x' | 'z'>) => number,
+  followsGround = false,
 ): BufferGeometry {
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
+  const maxRadius = Math.max(radiusX, radiusZ)
+  const radialSegments = followsGround
+    ? MathUtils.clamp(Math.ceil(maxRadius / STRIP_LANDFORM_TARGET_SPACING), WATER_FEATURE_POOL_RADIAL_SEGMENTS, 48)
+    : WATER_FEATURE_POOL_RADIAL_SEGMENTS
+  const angleSegments = followsGround
+    ? MathUtils.clamp(Math.ceil((maxRadius * Math.PI * 2) / STRIP_LANDFORM_TARGET_SPACING), WATER_FEATURE_POOL_ANGLE_SEGMENTS, 192)
+    : WATER_FEATURE_POOL_ANGLE_SEGMENTS
 
-  for (let radialIndex = 0; radialIndex <= WATER_FEATURE_POOL_RADIAL_SEGMENTS; radialIndex += 1) {
-    const radialBlend = radialIndex / WATER_FEATURE_POOL_RADIAL_SEGMENTS
+  for (let radialIndex = 0; radialIndex <= radialSegments; radialIndex += 1) {
+    const radialBlend = radialIndex / radialSegments
 
-    for (let angleIndex = 0; angleIndex <= WATER_FEATURE_POOL_ANGLE_SEGMENTS; angleIndex += 1) {
-      const angle = (angleIndex / WATER_FEATURE_POOL_ANGLE_SEGMENTS) * Math.PI * 2
+    for (let angleIndex = 0; angleIndex <= angleSegments; angleIndex += 1) {
+      const angle = (angleIndex / angleSegments) * Math.PI * 2
       const x = feature.center.x + Math.cos(angle) * radiusX * radialBlend
       const z = feature.center.z + Math.sin(angle) * radiusZ * radialBlend
       positions.push(x, resolveY(x, z, feature.center), z)
     }
   }
 
-  const rowStride = WATER_FEATURE_POOL_ANGLE_SEGMENTS + 1
-  for (let radialIndex = 0; radialIndex < WATER_FEATURE_POOL_RADIAL_SEGMENTS; radialIndex += 1) {
+  const rowStride = angleSegments + 1
+  for (let radialIndex = 0; radialIndex < radialSegments; radialIndex += 1) {
     const rowStart = radialIndex * rowStride
     const nextRowStart = (radialIndex + 1) * rowStride
 
-    for (let angleIndex = 0; angleIndex < WATER_FEATURE_POOL_ANGLE_SEGMENTS; angleIndex += 1) {
+    for (let angleIndex = 0; angleIndex < angleSegments; angleIndex += 1) {
       const a = rowStart + angleIndex
       const b = nextRowStart + angleIndex
       const c = nextRowStart + angleIndex + 1
@@ -1798,31 +1960,40 @@ function getAppearanceEyeColor(appearance: AppearanceDescriptor): number {
   return appearance.eyeColorHex ?? appearance.palette?.eye ?? getCatEyeColor(appearance.eyeColor)
 }
 
-function getBuildValues(build: CatState['appearance']['build']): {
-  body: Vector3
-  head: Vector3
-  chest: Vector3
-} {
-  switch (build) {
-    case 'broad':
-      return {
-        body: new Vector3(1.86, 0.98, 0.96),
-        head: new Vector3(1.16, 1.04, 1.02),
-        chest: new Vector3(1.12, 1.14, 0.9),
-      }
-    case 'light':
-      return {
-        body: new Vector3(1.62, 0.84, 0.74),
-        head: new Vector3(1.1, 0.98, 0.94),
-        chest: new Vector3(0.98, 1.02, 0.74),
-      }
-    default:
-      return {
-        body: new Vector3(1.76, 0.9, 0.84),
-        head: new Vector3(1.13, 1.02, 0.98),
-        chest: new Vector3(1.06, 1.08, 0.82),
-      }
-  }
+const CAT_ACTIVITIES: Record<string, CatActivity> = {
+  'watch-camp': 'sit',
+  'check-on-clanmate': 'sit',
+  comfort: 'sit',
+  'pay-respects': 'sit',
+  'diagnose-clanmate': 'sit',
+  'inspect-medicine-den': 'sit',
+  'relax-riverside': 'sit',
+  'patrol-together': 'sit',
+  'sun-on-stone': 'loaf',
+  'have-kits': 'loaf',
+  'share-tongues': 'loaf',
+  'self-groom': 'groom-self',
+  'friendly-groom': 'groom-other',
+  'visit-fresh-kill': 'eat',
+  'drink-water': 'drink',
+  'gather-herb': 'forage',
+  'gather-moss': 'forage',
+  'sort-herbs': 'forage',
+  'tidy-nest': 'forage',
+  'refresh-home-nest': 'forage',
+  'ready-medicine-den': 'forage',
+  'treat-clanmate': 'forage',
+  stretch: 'stretch',
+  'rub-flanks': 'rub',
+  'scent-mark': 'mark',
+  'play-wrestle': 'play',
+  spar: 'play',
+  hiss: 'arch',
+}
+
+/** What a cat that has reached its task and stopped moving should look busy with. */
+function getCatActivity(actionId: string): CatActivity {
+  return CAT_ACTIVITIES[actionId] ?? 'none'
 }
 
 function addMarkingPatch(
@@ -1874,19 +2045,35 @@ function addAuthoredCoatMarking(
   anchors: CatMarkingAnchors,
   marking: CoatMarkingDescriptor,
   defaultMaterial: MeshStandardMaterial,
+  underColor?: Color,
 ): Mesh | null {
   const parent = anchors[marking.zone] ?? anchors.body
   if (!parent) {
     return null
   }
 
-  const opacity = MathUtils.clamp(marking.opacity ?? 1, 0, 1)
-  const material = marking.color === undefined && opacity >= 0.99 ? defaultMaterial : cloneMarkingMaterial(defaultMaterial, marking.color, opacity)
+  let opacity = MathUtils.clamp(marking.opacity ?? 1, 0, 1)
+  let material: MeshStandardMaterial
+  if (underColor && opacity < 0.99) {
+    // A see-through patch over plain fur looks the same as a solid patch of the mixed colour,
+    // and a solid patch can be welded into the cat instead of being drawn on its own.
+    material = cloneMarkingMaterial(defaultMaterial, marking.color, 1)
+    material.color.copy(underColor).lerp(new Color(marking.color ?? defaultMaterial.color.getHex()), opacity)
+    opacity = 1
+  } else {
+    material = marking.color === undefined && opacity >= 0.99 ? defaultMaterial : cloneMarkingMaterial(defaultMaterial, marking.color, opacity)
+  }
   const geometry = marking.shape === 'stripe' ? new BoxGeometry(0.24, 0.035, 0.045) : new SphereGeometry(0.14, 10, 8)
   const mesh = new Mesh(geometry, material)
   mesh.position.set(marking.position.x, marking.position.y, marking.position.z)
   mesh.scale.set(marking.scale.x, marking.scale.y, marking.scale.z)
   mesh.rotation.set(marking.rotation?.x ?? 0, marking.rotation?.y ?? 0, marking.rotation?.z ?? 0)
+  if (marking.zone === 'head') {
+    // Head markings sit on the face: a blaze runs from the brow down to the nose.
+    const blaze = marking.shape === 'blaze'
+    mesh.position.set(blaze ? 0.3 : 0.06, blaze ? 0.04 : 0.27, marking.position.z)
+    mesh.scale.set(blaze ? 0.7 : marking.scale.x, blaze ? 1.7 : marking.scale.y, blaze ? 0.5 : marking.scale.z)
+  }
   mesh.castShadow = opacity > 0.65
   mesh.receiveShadow = true
   parent.add(mesh)
@@ -1897,9 +2084,10 @@ function addAuthoredCoatMarkings(
   appearance: AppearanceDescriptor,
   markingMaterial: MeshStandardMaterial,
   anchors: CatMarkingAnchors,
+  underColor?: Color,
 ): void {
   for (const marking of appearance.markings3d ?? []) {
-    addAuthoredCoatMarking(anchors, marking, markingMaterial)
+    addAuthoredCoatMarking(anchors, marking, markingMaterial, underColor)
   }
 }
 
@@ -1934,9 +2122,10 @@ function applyCoatPattern(
   head: Group,
   tailBase: Group,
   anchors?: CatMarkingAnchors,
+  underColor?: Color,
 ): void {
   if (appearance.markings3d && appearance.markings3d.length > 0) {
-    addAuthoredCoatMarkings(appearance, markingMaterial, anchors ?? { body, rump, head, 'tail-base': tailBase })
+    addAuthoredCoatMarkings(appearance, markingMaterial, anchors ?? { body, rump, head, 'tail-base': tailBase }, underColor)
     return
   }
 
@@ -1948,8 +2137,8 @@ function applyCoatPattern(
         { parent: body, position: { x: -0.08, y: 0.24, z: 0.08 }, scale: { x: 0.74, y: 0.34, z: 0.2 }, rotation: { z: 0.18 } },
         { parent: rump, position: { x: -0.08, y: 0.18, z: 0.28 }, scale: { x: 0.46, y: 0.26, z: 0.2 }, rotation: { y: 0.4 } },
         { parent: rump, position: { x: -0.12, y: 0.08, z: -0.3 }, scale: { x: 0.42, y: 0.24, z: 0.18 }, rotation: { y: -0.42 } },
-        { parent: head, position: { x: 0.08, y: 0.08, z: 0.18 }, scale: { x: 0.34, y: 0.18, z: 0.12 }, rotation: { y: 0.25 } },
-        { parent: head, position: { x: 0.08, y: 0.08, z: -0.18 }, scale: { x: 0.34, y: 0.18, z: 0.12 }, rotation: { y: -0.25 } },
+        { parent: head, position: { x: 0.1, y: 0.29, z: 0.15 }, scale: { x: 0.6, y: 0.3, z: 0.3 }, rotation: { y: 0.25 } },
+        { parent: head, position: { x: 0.1, y: 0.29, z: -0.15 }, scale: { x: 0.6, y: 0.3, z: 0.3 }, rotation: { y: -0.25 } },
       ].forEach((patch) =>
         addMarkingPatch(
           patch.parent,
@@ -1969,7 +2158,7 @@ function applyCoatPattern(
         { parent: body, position: { x: 0.24, y: 0.16, z: 0.34 }, scale: { x: 0.82, y: 0.42, z: 0.28 }, rotation: { y: 0.2 } },
         { parent: body, position: { x: -0.12, y: 0.22, z: -0.3 }, scale: { x: 0.76, y: 0.38, z: 0.24 }, rotation: { y: -0.22 } },
         { parent: rump, position: { x: -0.04, y: 0.14, z: 0 }, scale: { x: 0.64, y: 0.32, z: 0.28 }, rotation: { z: 0.14 } },
-        { parent: head, position: { x: 0.02, y: 0.18, z: 0 }, scale: { x: 0.46, y: 0.22, z: 0.18 } },
+        { parent: head, position: { x: 0, y: 0.3, z: 0.06 }, scale: { x: 0.9, y: 0.4, z: 0.9 } },
       ].forEach((patch) =>
         addMarkingPatch(
           patch.parent,
@@ -1987,7 +2176,7 @@ function applyCoatPattern(
       ;[
         { parent: body, position: { x: 0.1, y: 0.26, z: 0 }, scale: { x: 1.18, y: 0.26, z: 0.42 } },
         { parent: rump, position: { x: -0.06, y: 0.18, z: 0 }, scale: { x: 0.78, y: 0.22, z: 0.36 } },
-        { parent: head, position: { x: 0.04, y: 0.14, z: 0 }, scale: { x: 0.54, y: 0.18, z: 0.22 } },
+        { parent: head, position: { x: 0, y: 0.3, z: 0 }, scale: { x: 1.2, y: 0.4, z: 1.3 } },
       ].forEach((patch) =>
         addMarkingPatch(
           patch.parent,
@@ -2099,11 +2288,11 @@ function addMissingLimbStump(visual: CatVisual, feature: DistinctiveFeature): Me
   }
 
   const stump = new Mesh(
-    new SphereGeometry(0.1, 10, 8),
+    new SphereGeometry(0.12, 10, 8),
     new MeshStandardMaterial({ color: feature.color ?? 0xb8a2a0, roughness: 1, flatShading: true }),
   )
-  stump.position.set(0, 0.17, 0)
-  stump.scale.set(1.05, 0.72, 1.08)
+  stump.position.set(0, -0.1, 0)
+  stump.scale.set(1.05, 1.1, 1.08)
   stump.castShadow = true
   group.add(stump)
   return stump
@@ -2133,22 +2322,22 @@ function addDynamicScar(visual: CatVisual, feature: DistinctiveFeature): Mesh | 
 
   switch (feature.placement) {
     case 'muzzle':
-      return addScarMark(visual.head, material, { x: 0.36, y: 0.02, z: sideZ * 0.12 }, feature.rotation ?? 0.52, length)
+      return addScarMark(visual.head, material, { x: 0.41, y: -0.08, z: sideZ * 0.1 }, feature.rotation ?? 0.52, length)
     case 'eye':
-      return addScarMark(visual.head, material, { x: 0.28, y: 0.1, z: sideZ * 0.18 }, feature.rotation ?? -0.62 * sideZ, length)
+      return addScarMark(visual.head, material, { x: 0.37, y: 0.07, z: sideZ * 0.19 }, feature.rotation ?? -0.62 * sideZ, length)
     case 'shoulder':
       return addScarMark(visual.body, material, { x: 0.36, y: 0.28, z: sideZ * 0.34 }, feature.rotation ?? 0.44, length)
     case 'flank':
       return addScarMark(visual.rump, material, { x: -0.04, y: 0.18, z: sideZ * 0.28 }, feature.rotation ?? 0.34, length)
     case 'tail':
     case 'tail-base':
-      return addScarMark(visual.tailBase, material, { x: -0.34, y: 0.02, z: sideZ * 0.08 }, feature.rotation ?? 0.2, length)
+      return addScarMark(visual.tailBase, material, { x: -0.16, y: 0.07, z: sideZ * 0.05 }, feature.rotation ?? 0.2, length)
     case 'front-left':
     case 'front-right':
     case 'rear-left':
     case 'rear-right': {
       const group = getAppendageGroup(visual, feature.placement)
-      return group ? addScarMark(group, material, { x: 0.02, y: 0.22, z: 0 }, feature.rotation ?? 0.2, length * 0.72) : null
+      return group ? addScarMark(group, material, { x: 0.02, y: -0.2, z: 0.1 * Math.sign(group.position.z || 1) }, feature.rotation ?? 0.2, length * 0.72) : null
     }
     default:
       return addScarMark(visual.body, material, { x: 0.24, y: 0.24, z: sideZ * 0.32 }, feature.rotation ?? 0.34, length)
@@ -2258,7 +2447,19 @@ export class IsoCatsGame {
   private readonly audio: ClanAudioManager
   private readonly root: HTMLElement
   private readonly scene = new Scene()
-  private readonly renderer = new WebGLRenderer({ antialias: true, alpha: false })
+  // On a display with two or more device pixels per CSS pixel the picture is already drawn at
+  // double resolution, which hides stair-stepping, and antialiasing on top of that roughly halves
+  // the frame rate on integrated graphics.
+  private readonly renderer = new WebGLRenderer({ antialias: window.devicePixelRatio < 2, alpha: false })
+  /** Device pixels drawn per CSS pixel. Starts at the display's own (at most 2) and is stepped down if the graphics card cannot keep up. */
+  private pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO)
+  private resolutionCheckAt = Number.POSITIVE_INFINITY
+  private resolutionWindowStartAt = 0
+  private resolutionWindowFrames = 0
+  private slowResolutionChecks = 0
+  private resolutionTrial: { previousRatio: number; frameMsBefore: number } | null = null
+  private resolutionLockedUntil = 0
+  private lastDrawingBufferKey = ''
   private readonly camera = new OrthographicCamera(-12, 12, 8, -8, ORTHOGRAPHIC_CAMERA_NEAR, ORTHOGRAPHIC_CAMERA_FAR)
   private readonly ambientLight = new AmbientLight(0xdce7d9, 1.2)
   private readonly skyFill = new HemisphereLight(0xdfeefa, 0x6d6a4a, 0.9)
@@ -2275,8 +2476,12 @@ export class IsoCatsGame {
     opacity: 0.24,
     depthWrite: false,
     side: DoubleSide,
+    // A thin sheet on the water: drawing its back and front separately gains nothing.
+    forceSinglePass: true,
   })
   private readonly raycaster = new Raycaster()
+  /** Draws the baked parts of every cat and prey animal together. */
+  private readonly partBatch = new PartBatch()
   private readonly pointer = new Vector2()
   private readonly viewport: HTMLDivElement
   private readonly sortProbe = new Vector3()
@@ -2374,6 +2579,8 @@ export class IsoCatsGame {
   private readonly stormRainDrops: ThunderstormRainDrop[] = []
   private shorelineLapMesh: Mesh<BufferGeometry, MeshStandardMaterial> | null = null
   private stormRainGroup: Group | null = null
+  private stormRainMesh: InstancedMesh | null = null
+  private lastShorelineLapUpdateAt = Number.NEGATIVE_INFINITY
   private stormRainMaterial: MeshStandardMaterial | null = null
   private readonly keyState = new Set<string>()
   private activeTab: PanelTab = 'identity'
@@ -2414,7 +2621,8 @@ export class IsoCatsGame {
   private thunderstormIntensity = 0
   private thunderstormLightningStrength = 0
   private thunderstormLightningCooldownMs = 1200
-  private readonly thunderstormRainSpan: number
+  private readonly thunderstormRainMaxSpan: number
+  private thunderstormRainSpan: number
   private waterPlaneSpan = 0
   private worldBaseSpan = 0
   private worldBaseY = SHALLOW_WATER_Y - 0.22
@@ -2440,7 +2648,8 @@ export class IsoCatsGame {
     this.onLoadLatestSave = options.onLoadLatestSave ?? null
     this.hasLoadableSave = Simulation.hasSavedClanState(clanId)
     this.cameraDistance = Math.ceil(this.world.terrain.bottomRadius + this.world.camera.cameraDistancePadding)
-    this.thunderstormRainSpan = this.world.terrain.bottomRadius * 2.5
+    this.thunderstormRainMaxSpan = this.world.terrain.bottomRadius * 2.5
+    this.thunderstormRainSpan = Math.min(THUNDERSTORM_RAIN_REFERENCE_SPAN, this.thunderstormRainMaxSpan)
     this.audio = new ClanAudioManager(this.root, createAmbientEmitters(this.world), createClanAmbience(this.world))
     this.root.innerHTML = this.renderShell()
 
@@ -2776,7 +2985,8 @@ export class IsoCatsGame {
     this.setupInput()
     this.refreshHud()
     this.refreshUi()
-    this.renderer.render(this.scene, this.camera)
+    this.renderScene()
+    this.precompileShadowVariants()
     if (options.launchNotice) {
       this.showToast(options.launchNotice)
     }
@@ -2859,6 +3069,7 @@ export class IsoCatsGame {
     })
     sharedTextures.forEach((texture) => texture.dispose())
 
+    this.partBatch.dispose()
     this.renderer.dispose()
     // Browsers cap live WebGL contexts (about 16). Without an explicit loss, switching clans a
     // few times leaves dead camps holding contexts until the oldest one is force-dropped.
@@ -3012,7 +3223,7 @@ export class IsoCatsGame {
       this.handleResize()
       this.refreshHud()
       this.refreshUi()
-      this.renderer.render(this.scene, this.camera)
+      this.renderScene()
     }
   }
 
@@ -3516,9 +3727,15 @@ export class IsoCatsGame {
   }
 
   private configureRenderer(): void {
+    this.scene.add(this.partBatch.mesh)
+    // renderScene updates the matrices itself, once a frame.
+    this.scene.matrixWorldAutoUpdate = false
+    this.raycaster.layers.enable(BATCHED_PART_LAYER)
+    // Reading a shader's log back makes the browser wait for it to finish building; only worth it while developing.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = PCFSoftShadowMap
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(this.pixelRatio)
     this.renderer.setSize(Math.max(this.viewport.clientWidth, 1), Math.max(this.viewport.clientHeight, 1), false)
     this.viewport.append(this.renderer.domElement)
     this.renderer.domElement.className = 'game-canvas'
@@ -3656,7 +3873,17 @@ export class IsoCatsGame {
       return
     }
 
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // A different window size or display is a fresh start for the resolution; a repeat call is not.
+    const drawingBufferKey = `${width}x${height}@${window.devicePixelRatio}`
+    if (drawingBufferKey !== this.lastDrawingBufferKey) {
+      this.lastDrawingBufferKey = drawingBufferKey
+      this.pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO)
+      this.resolutionTrial = null
+      this.slowResolutionChecks = 0
+      this.resolutionLockedUntil = 0
+      this.resolutionCheckAt = Number.POSITIVE_INFINITY
+    }
+    this.renderer.setPixelRatio(this.pixelRatio)
     // CSS sizes the canvas (100% of its host); only the drawing buffer is resized here.
     this.renderer.setSize(width, height, false)
 
@@ -3888,7 +4115,8 @@ export class IsoCatsGame {
       this.scene.add(stripShoreline)
     }
 
-    // Banks and water follow the ground on a different grid; the offset stops it poking through them.
+    // Banks and water follow the ground on a different grid. The ground mesh is sunk beneath them
+    // (see createStripLandformGeometry); the offset covers what is left at a bank's outer edge.
     const authoredWaterBankMaterial = new MeshStandardMaterial({
       color: new Color(0xc8af86).lerp(new Color(this.world.terrain.stripLandforms?.[0]?.surfaceColor ?? 0xc8af86), 0.35),
       roughness: 0.98,
@@ -3903,8 +4131,8 @@ export class IsoCatsGame {
     for (const feature of this.world.terrain.waterFeatures ?? []) {
       const bankGeometry =
         feature.kind === 'stream'
-          ? createStreamWaterFeatureGeometry(feature, feature.bankHalfWidth, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05)
-          : createPoolWaterFeatureGeometry(feature, feature.bankRadiusX, feature.bankRadiusZ, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05)
+          ? createStreamWaterFeatureGeometry(feature, feature.bankHalfWidth, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05, true, feature.halfWidth)
+          : createPoolWaterFeatureGeometry(feature, feature.bankRadiusX, feature.bankRadiusZ, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05, true)
       const waterGeometry =
         feature.kind === 'stream'
           ? createStreamWaterFeatureGeometry(feature, feature.halfWidth, () => feature.waterY)
@@ -3972,6 +4200,7 @@ export class IsoCatsGame {
       const visual = this.createPreyVisual(prey)
       this.preyVisuals.set(prey.id, visual)
       this.scene.add(visual.root)
+      this.partBatch.add(visual.root)
       this.registerPickable(visual.root, { type: 'prey', id: prey.id })
     }
 
@@ -3979,6 +4208,7 @@ export class IsoCatsGame {
       const visual = this.createCatVisual(cat)
       this.catVisuals.set(cat.id, visual)
       this.scene.add(visual.root)
+      this.partBatch.add(visual.root)
       this.registerPickable(visual.root, { type: 'cat', id: cat.id })
     }
 
@@ -4000,10 +4230,17 @@ export class IsoCatsGame {
 
     const rainGeometry = new BoxGeometry(0.08, 2.35, 0.08)
 
+    const stormRainMesh = new InstancedMesh(rainGeometry, stormRainMaterial, THUNDERSTORM_RAIN_DROP_COUNT)
+    stormRainMesh.castShadow = false
+    stormRainMesh.receiveShadow = false
+    // The drops are spread over the whole view, so there is nothing to cull.
+    stormRainMesh.frustumCulled = false
+    stormRainMesh.raycast = () => {}
+    stormRainGroup.add(stormRainMesh)
+    this.stormRainMesh = stormRainMesh
+
     for (let index = 0; index < THUNDERSTORM_RAIN_DROP_COUNT; index += 1) {
-      const mesh = new Mesh(rainGeometry, stormRainMaterial)
-      mesh.castShadow = false
-      mesh.receiveShadow = false
+      const mesh = new Object3D()
       stormRainGroup.add(mesh)
 
       const drop: ThunderstormRainDrop = {
@@ -4031,7 +4268,9 @@ export class IsoCatsGame {
     )
     drop.mesh.rotation.set(0.05 + drop.driftZ * 0.08, 0, -0.42 + drop.driftX * 0.14)
     const stretch = 1.05 + Math.random() * 1.25
-    drop.mesh.scale.set(1.15, stretch, 1.15)
+    // Thicker when the view is wide, so a drop does not shrink to nothing when zoomed out.
+    const thickness = 1.15 * MathUtils.clamp(this.thunderstormRainSpan / THUNDERSTORM_RAIN_REFERENCE_SPAN, 1, 3.5)
+    drop.mesh.scale.set(thickness, stretch, thickness)
   }
 
   private getThunderstormTargetIntensity(event: ActiveWorldEvent | null): number {
@@ -4075,6 +4314,11 @@ export class IsoCatsGame {
     }
 
     this.stormRainGroup.position.set(this.cameraFocus.x, 0, this.cameraFocus.z)
+    this.thunderstormRainSpan = MathUtils.clamp(
+      (this.camera.right - this.camera.left) * THUNDERSTORM_RAIN_VIEW_MARGIN,
+      THUNDERSTORM_RAIN_MIN_SPAN,
+      this.thunderstormRainMaxSpan,
+    )
     this.stormRainGroup.visible = this.thunderstormIntensity > 0.025
     this.stormRainMaterial.opacity = MathUtils.clamp(
       0.08 + this.thunderstormIntensity * 0.46 + this.thunderstormLightningStrength * 0.06,
@@ -4102,6 +4346,14 @@ export class IsoCatsGame {
       ) {
         this.resetThunderstormRainDrop(drop, false)
       }
+    }
+
+    if (this.stormRainMesh) {
+      for (const [index, drop] of this.stormRainDrops.entries()) {
+        drop.mesh.updateMatrix()
+        this.stormRainMesh.setMatrixAt(index, drop.mesh.matrix)
+      }
+      this.stormRainMesh.instanceMatrix.needsUpdate = true
     }
   }
   private createDefaultTreeBody(group: Group): Mesh {
@@ -5341,6 +5593,7 @@ export class IsoCatsGame {
         emissive: 0x183c33,
         emissiveIntensity: 0.38,
         side: DoubleSide,
+        forceSinglePass: true,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -5540,6 +5793,7 @@ export class IsoCatsGame {
             transparent: true,
             opacity: 0.2,
             side: DoubleSide,
+            forceSinglePass: true,
           }),
         )
         ring.rotation.x = -Math.PI / 2
@@ -6052,11 +6306,23 @@ export class IsoCatsGame {
 
     const highlight = new Mesh(
       new RingGeometry(0.32, 0.48, 18),
-      new MeshStandardMaterial({ color: 0xd89d62, side: DoubleSide, transparent: true, opacity: 0, depthWrite: false }),
+      new MeshStandardMaterial({ color: 0xd89d62, side: DoubleSide, forceSinglePass: true, transparent: true, opacity: 0, depthWrite: false }),
     )
     highlight.rotation.x = -Math.PI / 2
     highlight.position.y = Math.max(0.012, 0.04 - groundClearance)
     group.add(highlight)
+
+    // Rats come from a shared kit and are left as they are.
+    if (!rat) {
+      // Eyes and beaks are glossy beads a few pixels across; matte loses nothing. A fish keeps its sheen.
+      const smallParts: Object3D[] = []
+      group.traverse((node) => {
+        if (node !== body || prey.kind !== 'fish') {
+          smallParts.push(node)
+        }
+      })
+      bakeRigidParts(group, [body, head, tail, accent, ...limbRoots], [highlight, ...splashRings, ...splashSpikes], smallParts)
+    }
 
     return {
       root: group,
@@ -6081,7 +6347,6 @@ export class IsoCatsGame {
     const initialFacing = cat.facing
     group.rotation.y = initialFacing + CAT_MODEL_FACING_OFFSET
 
-    const buildValues = getBuildValues(cat.appearance.build)
     const palette = cat.appearance.palette
     const furColor = new Color(palette?.base ?? cat.appearance.meshColor)
     const accentColor = new Color(palette?.accent ?? cat.appearance.accentColor)
@@ -6100,174 +6365,27 @@ export class IsoCatsGame {
     const noseMaterial = new MeshStandardMaterial({ color: 0x7a5966, roughness: 0.8, flatShading: true })
     const innerEarMaterial = new MeshStandardMaterial({ color: accentColor.clone().lerp(new Color(0xeec7c0), 0.42), roughness: 0.95, flatShading: true })
 
-    const body = new Mesh(new SphereGeometry(0.6, 16, 12), furMaterial)
-    body.castShadow = true
-    body.receiveShadow = true
-    body.scale.copy(buildValues.body)
-    body.position.set(-0.04, 0.88, 0)
-    group.add(body)
-
-    const chest = new Mesh(new SphereGeometry(0.36, 16, 12), chestMaterial)
-    chest.castShadow = true
-    chest.receiveShadow = true
-    chest.position.set(0.48, 0.8, 0)
-    chest.scale.copy(buildValues.chest)
-    group.add(chest)
-
-    const rump = new Mesh(new SphereGeometry(0.39, 14, 10), furMaterial)
-    rump.castShadow = true
-    rump.receiveShadow = true
-    rump.position.set(-0.72, 0.78, 0)
-    rump.scale.set(1.14, 0.92, 0.86)
-    group.add(rump)
-
-    const neck = new Mesh(new SphereGeometry(0.2, 12, 10), chestMaterial)
-    neck.castShadow = true
-    neck.receiveShadow = true
-    neck.position.set(0.72, 0.98, 0)
-    neck.scale.set(0.96, 1.12, 0.76)
-    group.add(neck)
-
-    const frontPaws = [-0.21, 0.21].map((offset) => {
-      const pawGroup = new Group()
-      pawGroup.position.set(0.36, 0.16, offset)
-
-      const foreleg = new Mesh(new CylinderGeometry(0.055, 0.068, 0.46, 6), furMaterial)
-      foreleg.castShadow = true
-      foreleg.receiveShadow = true
-      foreleg.position.y = 0.23
-      pawGroup.add(foreleg)
-
-      const paw = new Mesh(new SphereGeometry(0.1, 10, 8), pawMaterial)
-      paw.castShadow = true
-      paw.receiveShadow = true
-      paw.position.set(0.02, 0.01, 0)
-      paw.scale.set(1, 0.68, 1.04)
-      pawGroup.add(paw)
-
-      group.add(pawGroup)
-      return pawGroup
+    const stage = getCatModelStage(cat.role, cat.lifecycle.lifeStage)
+    group.rotation.order = 'YXZ'
+    group.scale.setScalar(CAT_PROPORTIONS[stage].rootScale)
+    const model = buildCatModel(group, stage, cat.appearance.build, cat.appearance.tailProfile, {
+      fur: furMaterial,
+      chest: chestMaterial,
+      paw: pawMaterial,
+      muzzle: muzzleMaterial,
+      eye: eyeMaterial,
+      pupil: pupilMaterial,
+      nose: noseMaterial,
+      innerEar: innerEarMaterial,
     })
-
-    const rearPaws = [-0.24, 0.24].map((offset) => {
-      const pawGroup = new Group()
-      pawGroup.position.set(-0.56, 0.16, offset)
-
-      const hindleg = new Mesh(new CylinderGeometry(0.065, 0.082, 0.42, 6), furMaterial)
-      hindleg.castShadow = true
-      hindleg.receiveShadow = true
-      hindleg.position.y = 0.21
-      pawGroup.add(hindleg)
-
-      const paw = new Mesh(new SphereGeometry(0.105, 10, 8), pawMaterial)
-      paw.castShadow = true
-      paw.receiveShadow = true
-      paw.position.set(0, 0, 0)
-      paw.scale.set(1.06, 0.7, 1.08)
-      pawGroup.add(paw)
-
-      group.add(pawGroup)
-      return pawGroup
-    })
-
-    const head = new Group()
-    head.position.set(0.98, 1.22, 0)
-    group.add(head)
-
-    const skull = new Mesh(new SphereGeometry(0.39, 16, 12), furMaterial)
-    skull.castShadow = true
-    skull.receiveShadow = true
-    skull.scale.copy(buildValues.head)
-    head.add(skull)
-
-    const cheekMeshes = [-0.17, 0.17].map((offset) => {
-      const cheek = new Mesh(new SphereGeometry(0.15, 10, 8), chestMaterial)
-      cheek.position.set(0.19, -0.04, offset)
-      cheek.scale.set(1.22, 0.9, 0.94)
-      head.add(cheek)
-      return cheek
-    })
-
-    const muzzle = new Mesh(new SphereGeometry(0.18, 12, 10), muzzleMaterial)
-    muzzle.position.set(0.34, -0.08, 0)
-    muzzle.scale.set(1.34, 0.92, 0.94)
-    head.add(muzzle)
-
-    const nose = new Mesh(new SphereGeometry(0.046, 10, 8), noseMaterial)
-    nose.position.set(0.49, -0.045, 0)
-    nose.scale.set(1.08, 0.7, 0.74)
-    head.add(nose)
-
-    const eyes = [-0.16, 0.16].map((offset) => {
-      const eye = new Mesh(new SphereGeometry(0.105, 12, 10), eyeMaterial)
-      eye.position.set(0.245, 0.07, offset)
-      eye.scale.set(0.76, 1.12, 0.5)
-      head.add(eye)
-      return eye
-    })
-
-    const pupils = [-0.16, 0.16].map((offset) => {
-      const pupil = new Mesh(new SphereGeometry(0.044, 8, 8), pupilMaterial)
-      pupil.position.set(0.312, 0.058, offset)
-      pupil.scale.set(0.62, 1.26, 0.36)
-      head.add(pupil)
-      return pupil
-    })
-
-    const brows = [-0.16, 0.16].map((offset) => {
-      const brow = new Mesh(new BoxGeometry(0.15, 0.024, 0.036), furMaterial)
-      brow.position.set(0.24, 0.205, offset)
-      brow.castShadow = true
-      head.add(brow)
-      return brow
-    })
-
-    const tailBase = new Group()
-    tailBase.position.set(-1.04, 0.92, 0)
-    tailBase.rotation.z = -0.66
-    group.add(tailBase)
-
-    const tailBaseSegment = new Mesh(new CylinderGeometry(0.055, 0.085, 0.98, 8), furMaterial)
-    tailBaseSegment.castShadow = true
-    tailBaseSegment.receiveShadow = true
-    tailBaseSegment.rotation.z = Math.PI / 2
-    tailBaseSegment.position.x = -0.48
-    tailBase.add(tailBaseSegment)
-
-    const tailTip = new Group()
-    tailTip.position.x = -0.94
-    tailTip.rotation.z = -0.32
-    tailBase.add(tailTip)
-
-    const tailTipSegment = new Mesh(new CylinderGeometry(0.04, 0.06, 0.78, 8), furMaterial)
-    tailTipSegment.castShadow = true
-    tailTipSegment.receiveShadow = true
-    tailTipSegment.rotation.z = Math.PI / 2
-    tailTipSegment.position.x = -0.36
-    tailTip.add(tailTipSegment)
-
-    const earRoots = [-0.18, 0.18].map((offset) => {
-      const earRoot = new Group()
-      earRoot.position.set(0.02, 0.31, offset)
-
-      const ear = new Mesh(new ConeGeometry(0.125, 0.32, 4), furMaterial)
-      ear.castShadow = true
-      ear.receiveShadow = true
-      ear.position.y = 0.16
-      earRoot.add(ear)
-
-      const innerEar = new Mesh(new ConeGeometry(0.068, 0.21, 4), innerEarMaterial)
-      innerEar.position.set(0.008, 0.14, 0)
-      innerEar.scale.set(0.84, 1, 0.7)
-      earRoot.add(innerEar)
-
-      head.add(earRoot)
-      return earRoot
-    })
-
-    const ears = earRoots
-      .map((earRoot) => earRoot.children.find((child) => child instanceof Mesh))
-      .filter((ear): ear is Mesh => Boolean(ear))
+    const { body, chest, rump, head, muzzle, nose, eyes, pupils, brows, earRoots, ears } = model
+    const cheekMeshes = model.cheeks
+    const frontPaws = [model.legs[0].upper, model.legs[1].upper]
+    const rearPaws = [model.legs[2].upper, model.legs[3].upper]
+    const tailBase = model.tailJoints[0]
+    const tailTip = model.tailJoints[1]
+    // Markings meant for the far half of the tail are gathered here, then fitted to the jointed tail.
+    const tailTipAnchor = new Group()
 
     const sicknessCloud = new Group()
     sicknessCloud.visible = false
@@ -6333,37 +6451,26 @@ export class IsoCatsGame {
       shoulder: body,
       flank: rump,
       belly: chest,
-      'front-left-paw': frontPaws[0],
-      'front-right-paw': frontPaws[1],
-      'rear-left-paw': rearPaws[0],
-      'rear-right-paw': rearPaws[1],
+      'front-left-paw': model.legs[0].paw,
+      'front-right-paw': model.legs[1].paw,
+      'rear-left-paw': model.legs[2].paw,
+      'rear-right-paw': model.legs[3].paw,
       'tail-base': tailBase,
-      'tail-tip': tailTip,
+      'tail-tip': tailTipAnchor,
       ear: head,
       eye: head,
     }
 
-    applyCoatPattern(cat.appearance, markingMaterial, body, rump, head, tailBase, markingAnchors)
+    applyCoatPattern(cat.appearance, markingMaterial, body, rump, head, tailBase, markingAnchors, furColor)
     const moltPatches = createMoltPatches(cat.appearance, markingAnchors)
-
-    if (cat.appearance.tailProfile === 'bushy') {
-      tailBaseSegment.scale.set(1, 1.42, 1.42)
-      tailTipSegment.scale.set(1, 1.28, 1.28)
-      addMarkingPatch(tailBase, chestMaterial, { x: -0.42, y: 0.02, z: 0 }, { x: 0.48, y: 0.18, z: 0.18 })
-    } else if (cat.appearance.tailProfile === 'plumed') {
-      tailBaseSegment.scale.set(1, 1.2, 1.2)
-      tailTipSegment.scale.set(1.06, 1.46, 1.46)
-      addMarkingPatch(tailTip, chestMaterial, { x: -0.42, y: 0.02, z: 0 }, { x: 0.34, y: 0.22, z: 0.22 })
-      addMarkingPatch(tailTip, chestMaterial, { x: -0.58, y: 0.04, z: 0 }, { x: 0.26, y: 0.18, z: 0.18 })
-    }
+    fitTailMarkings(model, tailBase, tailTipAnchor)
 
     for (const feature of cat.appearance.distinctiveFeatures) {
       if (feature.type === 'crooked-jaw') {
-        muzzle.position.z += 0.1
+        muzzle.position.z += 0.07
         muzzle.rotation.y = 0.28
-        nose.position.z += 0.1
-        nose.position.x += 0.03
-        head.rotation.z -= 0.06
+        nose.position.z += 0.07
+        nose.position.x += 0.01
         cheekMeshes[0].scale.z = 0.72
         cheekMeshes[1].position.z += 0.05
         continue
@@ -6402,7 +6509,7 @@ export class IsoCatsGame {
         if (pupil) {
           pupil.visible = false
         }
-        addScarMark(head, scarMaterial, { x: 0.28, y: 0.1, z: feature.side === 'right' ? 0.18 : -0.18 }, feature.side === 'right' ? -0.62 : 0.62, feature.length ?? 0.18)
+        addScarMark(head, scarMaterial, { x: 0.37, y: 0.07, z: feature.side === 'right' ? 0.19 : -0.19 }, feature.side === 'right' ? -0.62 : 0.62, feature.length ?? 0.18)
         continue
       }
 
@@ -6418,17 +6525,18 @@ export class IsoCatsGame {
         for (const child of limb.children) {
           child.visible = false
         }
-        const stump = new Mesh(new SphereGeometry(0.1, 10, 8), scarMaterial)
-        stump.position.set(0, 0.17, 0)
-        stump.scale.set(1.05, 0.72, 1.08)
+        const stump = new Mesh(new SphereGeometry(0.12, 10, 8), scarMaterial)
+        stump.position.set(0, -0.1, 0)
+        stump.scale.set(1.05, 1.1, 1.08)
         stump.castShadow = true
         limb.add(stump)
         continue
       }
 
       if (feature.type === 'missing-tail') {
-        tailBaseSegment.visible = false
-        tailTipSegment.visible = false
+        for (const segment of model.tailSegments) {
+          segment.visible = false
+        }
         tailTip.visible = false
         const stump = new Mesh(new SphereGeometry(0.12, 10, 8), scarMaterial)
         stump.position.set(-0.12, 0, 0)
@@ -6439,37 +6547,48 @@ export class IsoCatsGame {
       }
 
       if (feature.type === 'tail-kink') {
-        tailTip.position.y += 0.08
-        tailTip.position.z += feature.side === 'right' ? 0.08 : feature.side === 'left' ? -0.08 : 0
-        addScarMark(tailBase, scarMaterial, { x: -0.62, y: 0.02, z: 0 }, feature.rotation ?? 0.26, feature.length ?? 0.14)
+        // A kink: the tail steps sideways partway along.
+        model.tailJoints[3].position.y += 0.05
+        model.tailJoints[3].position.z += feature.side === 'right' ? 0.07 : feature.side === 'left' ? -0.07 : 0.05
         continue
       }
 
       if (feature.type === 'scar') {
         if (feature.placement === 'muzzle') {
-          addScarMark(head, scarMaterial, { x: 0.36, y: 0.02, z: feature.side === 'right' ? 0.12 : -0.12 }, feature.rotation ?? 0.52, feature.length ?? 0.16)
+          addScarMark(head, scarMaterial, { x: 0.41, y: -0.08, z: feature.side === 'right' ? 0.1 : feature.side === 'left' ? -0.1 : 0 }, feature.rotation ?? 0.52, feature.length ?? 0.16)
         } else if (feature.placement === 'eye') {
-          addScarMark(head, scarMaterial, { x: 0.28, y: 0.1, z: feature.side === 'right' ? 0.18 : -0.18 }, feature.rotation ?? (feature.side === 'right' ? -0.62 : 0.62), feature.length ?? 0.18)
+          addScarMark(head, scarMaterial, { x: 0.37, y: 0.07, z: feature.side === 'right' ? 0.19 : -0.19 }, feature.rotation ?? (feature.side === 'right' ? -0.62 : 0.62), feature.length ?? 0.18)
         } else if (feature.placement === 'shoulder') {
           addScarMark(body, scarMaterial, { x: 0.36, y: 0.28, z: feature.side === 'right' ? 0.34 : -0.34 }, feature.rotation ?? 0.44, feature.length ?? 0.2)
         } else if (feature.placement === 'flank') {
           addScarMark(rump, scarMaterial, { x: -0.04, y: 0.18, z: feature.side === 'right' ? 0.28 : -0.28 }, feature.rotation ?? 0.34, feature.length ?? 0.22)
         } else if (feature.placement === 'tail' || feature.placement === 'tail-base') {
-          addScarMark(tailBase, scarMaterial, { x: -0.34, y: 0.02, z: feature.side === 'right' ? 0.08 : feature.side === 'left' ? -0.08 : 0 }, feature.rotation ?? 0.2, feature.length ?? 0.18)
+          addScarMark(tailBase, scarMaterial, { x: -0.16, y: 0.07, z: feature.side === 'right' ? 0.05 : feature.side === 'left' ? -0.05 : 0 }, feature.rotation ?? 0.2, feature.length ?? 0.18)
         }
       }
     }
 
     const ring = new Mesh(
       new RingGeometry(0.9, 1.18, 28),
-      new MeshStandardMaterial({ color: 0xf0d189, side: DoubleSide, transparent: true, opacity: 0, depthWrite: false }),
+      new MeshStandardMaterial({ color: 0xf0d189, side: DoubleSide, forceSinglePass: true, transparent: true, opacity: 0, depthWrite: false }),
     )
     ring.rotation.x = -Math.PI / 2
     ring.position.y = CAT_SELECTION_RING_HEIGHT
     group.add(ring)
 
+    // A cat is some eighty pieces but only the joints ever move against each other; the rest are welded on.
+    bakeRigidParts(
+      group,
+      model.joints,
+      [ring, sicknessCloud, makeDirtDust, ...moltPatches, ...ANIMATED_CAT_STATUS_INDICATOR_KINDS.map((kind) => statusIndicatorVisuals[kind].group)],
+      model.glossy,
+    )
+
     return {
       root: group,
+      model,
+      motion: createCatMotionState(model, scatterNoise(cat.position.x * 3.1 + cat.position.z * 7.7 + cat.name.length)),
+      stage,
       body,
       chest,
       rump,
@@ -6482,7 +6601,7 @@ export class IsoCatsGame {
       rearPaws,
       tailBase,
       tailTip,
-      tailSegments: [tailBaseSegment, tailTipSegment],
+      tailSegments: model.tailSegments,
       ears,
       moltPatches,
       dynamicFeatureMeshes: [],
@@ -6812,6 +6931,7 @@ export class IsoCatsGame {
         color: 0xf0d189,
         emissive: 0x3f2f14,
         side: DoubleSide,
+        forceSinglePass: true,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -6820,6 +6940,7 @@ export class IsoCatsGame {
     highlight.rotation.x = -Math.PI / 2
     highlight.position.y = 0.05
     group.add(highlight)
+    this.addSeeThroughGhost(highlight)
 
     return {
       root: group,
@@ -6851,6 +6972,13 @@ export class IsoCatsGame {
             ;(node.material as Material).dispose()
           }
         })
+      } else {
+        // The rat models are shared and kept; only the ring's see-through twin belongs to this raid.
+        root.traverse((node: Object3D) => {
+          if (node instanceof Mesh && node.userData.seeThroughGhost) {
+            ;(node.material as Material).dispose()
+          }
+        })
       }
     }
     this.predatorRaidVisual = null
@@ -6876,6 +7004,7 @@ export class IsoCatsGame {
     if (event.kind === 'rat-attack') {
       this.ratKit ??= new RatKit()
       this.ratPackVisual = new RatPackVisual(this.ratKit)
+      this.addSeeThroughGhost(this.ratPackVisual.highlight)
       root = this.ratPackVisual.root
     } else {
       this.predatorRaidVisual = this.createPredatorRaidVisual(event.kind)
@@ -7026,6 +7155,25 @@ export class IsoCatsGame {
     visual.lastPosition.set(foxRaid.predatorPosition.x, foxRaid.predatorPosition.y, foxRaid.predatorPosition.z)
   }
 
+  /**
+   * Raid rings lie on the ground, so a tree between them and the camera used to hide them. This
+   * gives a ring a fainter twin that is drawn only where something stands in front of it, so the
+   * ring shows through leaves and looks unchanged in the open.
+   */
+  private addSeeThroughGhost(ring: Mesh): void {
+    const source = ring.material as MeshStandardMaterial
+    const material = source.clone()
+    material.depthFunc = GreaterDepth
+    const ghost = new Mesh(ring.geometry, material)
+    ghost.userData.seeThroughGhost = true
+    ghost.onBeforeRender = () => {
+      material.color.copy(source.color)
+      material.emissive.copy(source.emissive)
+      material.opacity = source.opacity * 0.6
+    }
+    ring.add(ghost)
+  }
+
   private createPredatorRaidTacticalOverlay(): PredatorRaidTacticalOverlayVisual {
     const root = new Group()
     root.visible = false
@@ -7037,6 +7185,7 @@ export class IsoCatsGame {
           color,
           emissive,
           side: DoubleSide,
+          forceSinglePass: true,
           transparent: true,
           opacity,
           depthWrite: false,
@@ -7045,6 +7194,7 @@ export class IsoCatsGame {
       boundary.rotation.x = -Math.PI / 2
       boundary.position.y = 0.05
       root.add(boundary)
+      this.addSeeThroughGhost(boundary)
       return boundary
     }
 
@@ -7056,6 +7206,7 @@ export class IsoCatsGame {
         color: 0xe0c48d,
         emissive: 0x604419,
         side: DoubleSide,
+        forceSinglePass: true,
         transparent: true,
         opacity: 0.58,
         depthWrite: false,
@@ -7064,6 +7215,7 @@ export class IsoCatsGame {
     screenArc.rotation.x = -Math.PI / 2
     screenArc.position.y = 0.05
     root.add(screenArc)
+    this.addSeeThroughGhost(screenArc)
 
     const throwMarker = new Mesh(
       new RingGeometry(0.18, 0.34, 22),
@@ -7071,6 +7223,7 @@ export class IsoCatsGame {
         color: 0xf0d189,
         emissive: 0x67481a,
         side: DoubleSide,
+        forceSinglePass: true,
         transparent: true,
         opacity: 0.82,
         depthWrite: false,
@@ -7080,6 +7233,7 @@ export class IsoCatsGame {
     throwMarker.position.y = 0.07
     throwMarker.visible = false
     root.add(throwMarker)
+    this.addSeeThroughGhost(throwMarker)
 
     return {
       root,
@@ -7101,6 +7255,7 @@ export class IsoCatsGame {
           color: 0x8fd1c1,
           emissive: 0x183c33,
           side: DoubleSide,
+          forceSinglePass: true,
           transparent: true,
           opacity: 0.6,
           depthWrite: false,
@@ -7109,6 +7264,7 @@ export class IsoCatsGame {
       marker.rotation.x = -Math.PI / 2
       marker.position.y = 0.07
       overlay.root.add(marker)
+      this.addSeeThroughGhost(marker)
       overlay.defenderMarkers.push(marker)
     }
 
@@ -7182,6 +7338,11 @@ export class IsoCatsGame {
 
     const previousGeometry = overlay.screenArc.geometry
     overlay.screenArc.geometry = new RingGeometry(0.92, 1.06, 48, 1, start, length)
+    for (const child of overlay.screenArc.children) {
+      if (child instanceof Mesh) {
+        child.geometry = overlay.screenArc.geometry
+      }
+    }
     previousGeometry.dispose()
     overlay.screenArcStart = start
     overlay.screenArcLength = length
@@ -7490,6 +7651,21 @@ export class IsoCatsGame {
     })
   }
 
+  private rebuildCatVisual(cat: CatState, old: CatVisual): CatVisual {
+    this.unregisterPickable(old.root)
+    this.partBatch.remove(old.root)
+    this.scene.remove(old.root)
+    const visual = this.createCatVisual(cat)
+    visual.facing = old.facing
+    visual.gaitPhase = old.gaitPhase
+    visual.nestShift.copy(old.nestShift)
+    this.catVisuals.set(cat.id, visual)
+    this.scene.add(visual.root)
+    this.partBatch.add(visual.root)
+    this.registerPickable(visual.root, { type: 'cat', id: cat.id })
+    return visual
+  }
+
   private syncCatVisuals(cats: CatState[]): void {
     const catIds = new Set(cats.map((cat) => cat.id))
 
@@ -7501,6 +7677,7 @@ export class IsoCatsGame {
       const visual = this.createCatVisual(cat)
       this.catVisuals.set(cat.id, visual)
       this.scene.add(visual.root)
+      this.partBatch.add(visual.root)
       this.registerPickable(visual.root, { type: 'cat', id: cat.id })
     }
 
@@ -7510,6 +7687,7 @@ export class IsoCatsGame {
       }
 
       this.unregisterPickable(visual.root)
+      this.partBatch.remove(visual.root)
       this.scene.remove(visual.root)
       this.catVisuals.delete(catId)
       if (this.selectedCatId === catId) {
@@ -8082,6 +8260,103 @@ export class IsoCatsGame {
     this.syncCameraProjection()
   }
 
+  /**
+   * Steps the drawing resolution down when frames stay slow on a dense display. Each step is a
+   * trial: if the frame rate does not improve, the slowness is not about pixels (a 30 Hz screen,
+   * a battery saver, a busy processor), so the step is undone and nothing is tried again for a while.
+   */
+  private adaptResolution(now: number): void {
+    if (this.resolutionCheckAt === Number.POSITIVE_INFINITY) {
+      this.restartResolutionWindow(now + RESOLUTION_WARM_UP_MS)
+    }
+    this.resolutionWindowFrames += 1
+    if (now < this.resolutionCheckAt) {
+      return
+    }
+    // The average over the whole window: steadier than any single frame.
+    const frameMs = (now - this.resolutionWindowStartAt) / Math.max(1, this.resolutionWindowFrames)
+    const windowWasWhole = now - this.resolutionCheckAt < RESOLUTION_CHECK_INTERVAL_MS
+    this.restartResolutionWindow(now + RESOLUTION_CHECK_INTERVAL_MS)
+    // A window that ran long was interrupted (a hidden tab, a pause) and says nothing.
+    if (document.hidden || !windowWasWhole) {
+      return
+    }
+
+    if (this.resolutionTrial) {
+      const trial = this.resolutionTrial
+      this.resolutionTrial = null
+      if (frameMs > trial.frameMsBefore * 0.88) {
+        this.applyPixelRatio(trial.previousRatio)
+        this.resolutionLockedUntil = now + RESOLUTION_RETRY_AFTER_MS
+      }
+      return
+    }
+
+    if (frameMs <= RESOLUTION_SLOW_FRAME_MS) {
+      this.slowResolutionChecks = 0
+      return
+    }
+    if (this.pixelRatio <= 1 || now < this.resolutionLockedUntil) {
+      return
+    }
+    this.slowResolutionChecks += 1
+    if (this.slowResolutionChecks < 2) {
+      return
+    }
+    this.slowResolutionChecks = 0
+    this.resolutionTrial = { previousRatio: this.pixelRatio, frameMsBefore: frameMs }
+    this.applyPixelRatio(Math.max(1, this.pixelRatio - RESOLUTION_STEP))
+  }
+
+  private restartResolutionWindow(nextCheckAt: number): void {
+    this.resolutionCheckAt = nextCheckAt
+    this.resolutionWindowStartAt = performance.now()
+    this.resolutionWindowFrames = 0
+  }
+
+  private applyPixelRatio(pixelRatio: number): void {
+    this.pixelRatio = pixelRatio
+    this.renderer.setPixelRatio(pixelRatio)
+    this.renderer.setSize(Math.max(this.viewport.clientWidth, 1), Math.max(this.viewport.clientHeight, 1), false)
+  }
+
+  /**
+   * The sun's and the moon's shadows switch on and off with their brightness (dawn, dusk, a
+   * lightning flash), and each combination needs its own build of every shader. Left alone, that
+   * build happens in the middle of play and freezes the picture for a moment. Asking for all four
+   * up front lets the browser build them in the background while the camp is first shown.
+   */
+  private precompileShadowVariants(): void {
+    const sunCasts = this.sunLight.castShadow
+    const moonCasts = this.moonLight.castShadow
+    for (const [sun, moon] of [
+      [true, false],
+      [false, true],
+      [true, true],
+      [false, false],
+    ]) {
+      if (sun === sunCasts && moon === moonCasts) {
+        continue
+      }
+      this.sunLight.castShadow = sun
+      this.moonLight.castShadow = moon
+      try {
+        void this.renderer.compileAsync(this.scene, this.camera).catch(() => {})
+      } catch {
+        // A browser that cannot precompile just builds them when first needed, as before.
+      }
+    }
+    this.sunLight.castShadow = sunCasts
+    this.moonLight.castShadow = moonCasts
+  }
+
+  /** The scene's matrices are brought up to date once, here, so the part batch can copy them before drawing. */
+  private renderScene(): void {
+    updateVisibleWorldMatrices(this.scene)
+    this.partBatch.sync()
+    this.renderer.render(this.scene, this.camera)
+  }
+
   private animate = (): void => {
     if (this.disposed) {
       return
@@ -8098,6 +8373,7 @@ export class IsoCatsGame {
     const deltaMs = Math.min(40, rawFrameDeltaMs)
     this.lastFrame = now
     this.fpsSampleMs += (rawFrameDeltaMs - this.fpsSampleMs) * 0.12
+    this.adaptResolution(now)
 
     this.updateCameraKeys(deltaMs)
     this.simulation.update(deltaMs)
@@ -8106,7 +8382,12 @@ export class IsoCatsGame {
     this.updateThunderstorm(now, deltaMs, snapshot)
     this.applyTimeOfDayLighting(snapshot.timeOfDay)
     if (this.shorelineLapMesh) {
-      updateShorelineLapGeometry(this.shorelineLapMesh.geometry, now, this.world.terrain)
+      // The lap takes most of half a minute to roll in and out, and reshaping it means asking the
+      // terrain for a height at over a thousand points, so it is reshaped a few times a second.
+      if (now - this.lastShorelineLapUpdateAt >= SHORELINE_LAP_UPDATE_INTERVAL_MS) {
+        this.lastShorelineLapUpdateAt = now
+        updateShorelineLapGeometry(this.shorelineLapMesh.geometry, now, this.world.terrain)
+      }
       const shorelineOpacity = 0.18 + (Math.sin(now * SHORELINE_LAP_SPEED * 0.8) * 0.5 + 0.5) * 0.12
       this.shorelineLapMaterial.opacity = MathUtils.clamp(
         shorelineOpacity + this.thunderstormIntensity * 0.08 + this.thunderstormLightningStrength * 0.06,
@@ -8138,7 +8419,7 @@ export class IsoCatsGame {
     this.renderEventAlerts(now)
     this.renderBirthNamingPrompts(snapshot)
     this.renderNewcomerDecisionCard()
-    this.renderer.render(this.scene, this.camera)
+    this.renderScene()
   }
 
   /** The storm's own sting: one when it breaks, a softer one when it clears. */
@@ -8605,10 +8886,15 @@ export class IsoCatsGame {
       visual.highlight.renderOrder += 1
     }
 
+    const night = MathUtils.clamp(Math.abs(snapshot.timeOfDay - 12) / 3 - 1.8, 0, 1)
     for (const cat of snapshot.cats) {
-      const visual = this.catVisuals.get(cat.id)
+      let visual = this.catVisuals.get(cat.id)
       if (!visual) {
         continue
+      }
+      if (visual.stage !== getCatModelStage(cat.role, cat.lifecycle.lifeStage)) {
+        // A kit has become an apprentice, or an apprentice a warrior: it needs the next model up.
+        visual = this.rebuildCatVisual(cat, visual)
       }
       visual.root.visible = cat.lifeState === 'living'
       if (!visual.root.visible) {
@@ -8629,9 +8915,9 @@ export class IsoCatsGame {
       }
       applyDynamicCatAppearance(cat, visual)
       this.updateNestShift(cat, visual, sleepersByNest, deltaSeconds)
-      visual.root.position.set(cat.position.x + visual.nestShift.x, cat.position.y + visual.nestShift.y, cat.position.z + visual.nestShift.z)
-      const visualScale = cat.role === 'kit' || cat.lifecycle.lifeStage === 'kit' ? 0.58 : cat.role === 'apprentice' || cat.lifecycle.lifeStage === 'apprentice' ? 0.82 : 1
-      visual.root.scale.setScalar(visualScale)
+      const visualScale = CAT_PROPORTIONS[visual.stage].rootScale
+      visual.root.position.set(cat.position.x + visual.nestShift.x, cat.position.y + visual.nestShift.y + visual.motion.rootLift * visualScale, cat.position.z + visual.nestShift.z)
+      visual.root.rotation.x = visual.motion.rootRoll
       const action = cat.currentAction
       const foxRaidParticipant = foxRaidParticipants.get(cat.id) ?? null
       const foxRaidActive = Boolean(foxRaidParticipant)
@@ -8731,7 +9017,6 @@ export class IsoCatsGame {
       const dirtCoverWindow = makingDirt ? MathUtils.smootherstep(dirtProgress, 0.18, 0.38) * (1 - MathUtils.smootherstep(dirtProgress, 0.82, 1)) : 0
       const dirtSettleOut = makingDirt ? MathUtils.smootherstep(dirtProgress, 0.86, 1) : 0
       const dirtCoverScrape = makingDirt ? Math.sin(dirtProgress * Math.PI * 13.5) : 0
-      const dirtCoverReach = makingDirt ? Math.max(0, dirtCoverScrape) * dirtCoverWindow : 0
       const dirtCoverPull = makingDirt ? Math.max(0, -dirtCoverScrape) * dirtCoverWindow : 0
       const dirtCrouch = makingDirt ? Math.max(dirtSettleIn * (1 - dirtSettleOut * 0.08), dirtCoverWindow * 1.18) : 0
       const dirtSway = makingDirt ? dirtCoverScrape * (0.05 + dirtCoverWindow * 0.06) : 0
@@ -8806,7 +9091,6 @@ export class IsoCatsGame {
           ? now * 0.018 + visual.gaitPhase * predatorFightProfile.cycleRate + (foxRaidParticipant?.slotIndex ?? 0) * predatorFightProfile.phaseOffset
           : 0
       const predatorFightStrike = foxRaidEngagedAttacker ? Math.max(0, Math.sin(predatorFightCycle)) : 0
-      const predatorFightReset = foxRaidEngagedAttacker ? Math.max(0, -Math.sin(predatorFightCycle)) : 0
       const predatorFightBite = foxRaidEngagedAttacker ? Math.max(0, Math.sin(predatorFightCycle - predatorFightProfile.biteOffset)) : 0
       const predatorFightReach = foxRaidPouncing
         ? 0.22 + predatorFightStrike * 0.34
@@ -8950,9 +9234,6 @@ export class IsoCatsGame {
           earPitch: -0.14,
         }
       }
-      const stalkStepScale = stalking ? 0.38 : coiling ? 0.14 : chasingPrey ? 1.18 : huntApproach ? 0.82 : 1
-      const foreStep = fallen ? 0 : swimming ? Math.sin(visual.gaitPhase * 1.45) : locomoting ? Math.sin(visual.gaitPhase) * stalkStepScale : 0
-      const hindStep = fallen ? 0 : swimming ? Math.sin(visual.gaitPhase * 1.45 + Math.PI * 0.7) : locomoting ? Math.sin(visual.gaitPhase + Math.PI * 0.9) * stalkStepScale : 0
       const attentionTarget =
         foxRaidActive && foxRaidEvent?.predatorRaid
           ? foxRaidTargeted
@@ -8971,293 +9252,7 @@ export class IsoCatsGame {
         ? Math.sin(now * 0.0024 + cat.position.x * 0.4 + cat.position.z * 0.19) * (watchfulAction || hunting ? 0.1 : 0.05)
         : 0
 
-      const bob = fallen
-        ? -0.08
-        : treeScratching
-          ? scratchLift
-        : makingDirt
-          ? -0.07 + dirtCoverReach * 0.05
-        : swimming
-          ? Math.sin(visual.gaitPhase * 1.2) * 0.06
-          : coiling
-            ? -0.03 - coilCompression * 0.04
-          : stalking
-            ? Math.abs(Math.sin(visual.gaitPhase)) * 0.03
-          : chasingPrey
-            ? Math.abs(Math.sin(visual.gaitPhase)) * 0.18
-          : locomoting
-            ? Math.abs(Math.sin(visual.gaitPhase)) * 0.14
-        : sleeping
-          ? -0.12 + sleepStretch * 0.08 - sleepCurlTightness * 0.18 + sleepBreath
-          : Math.sin(now * 0.0016 + cat.position.z) * 0.03
-      const poseBlend = 1 - Math.exp(-deltaSeconds * 10)
-      visual.body.position.x = MathUtils.lerp(
-        visual.body.position.x,
-        treeScratching
-          ? 0.06 + scratchBraced * 0.12
-          : sleeping
-            ? -0.04 + sleepStretch * 0.08 - sleepCurlTightness * 0.16
-            : foxRaidActive
-              ? 0.04 + predatorFightReach * 0.08
-              : -0.06 - dirtCrouch * 0.08,
-        poseBlend,
-      )
-      visual.chest.position.x = MathUtils.lerp(
-        visual.chest.position.x,
-        treeScratching
-          ? 0.62 + scratchBraced * 0.16
-          : sleeping
-            ? 0.42 + sleepStretch * 0.14 - sleepCurlTightness * 0.24
-            : foxRaidActive
-              ? 0.56 + predatorFightReach * 0.12
-              : 0.38 - dirtCrouch * 0.1,
-        poseBlend,
-      )
-      visual.body.position.y = treeScratching
-        ? 1.02 + scratchLift
-        : sleeping
-          ? 0.84 + sleepStretch * 0.08 - sleepCurlTightness * 0.2 + sleepBreath
-          : swimming
-            ? 0.66 + bob
-            : fallen
-              ? 0.54
-              : 0.95 + bob - actionCrouch - coilCompression * 0.08 + lungeArc * 0.18 + predatorFightLift * 0.06 - dirtCrouch * 0.28
-      visual.chest.position.y = treeScratching
-        ? 1.12 + scratchLift * 1.2
-        : sleeping
-          ? 0.76 + sleepStretch * 0.12 - sleepCurlTightness * 0.12 + sleepBreath * 0.6
-          : swimming
-            ? 0.6 + bob * 0.3
-            : fallen
-              ? 0.5
-              : 0.82 + bob * 0.52 - actionCrouch * 0.48 - coilCompression * 0.04 + lungeArc * 0.1 + predatorFightLift * 0.1 - dirtCrouch * 0.24
-      visual.head.position.x = treeScratching
-        ? 1.08 + scratchBraced * 0.14
-        : sleeping
-          ? 0.86 + sleepStretch * 0.26 - sleepCurlTightness * 0.54
-          : fallen
-            ? 0.9
-            : 0.9 + (hunting || foxRaidActive ? 0.08 : 0) + coilCompression * 0.05 + lungeArc * 0.22 + (chasingPrey ? 0.05 : 0) + predatorFightBiteReach - dirtCrouch * 0.08 + dirtCoverPull * 0.05
-      visual.head.position.y = treeScratching
-        ? 1.46 + scratchLift * 1.36
-        : sleeping
-          ? 1.12 + sleepStretch * 0.16 - sleepCurlTightness * 0.18 + sleepBreath * 0.6
-          : swimming
-            ? 1.16 + bob * 0.24
-            : fallen
-              ? 0.92
-              : sleeping
-                ? 1.06
-                : 1.28 + bob * 0.32 - actionCrouch * 0.62 - coilCompression * 0.06 + lungeArc * 0.2 + predatorFightLift * 0.08 - dirtCrouch * 0.36 + dirtCoverReach * 0.08
-      visual.head.position.z = MathUtils.lerp(visual.head.position.z, treeScratching ? scratchSway * 1.1 : sleeping ? 0.08 + sleepCurlTightness * 0.18 : dirtSway * 1.6, poseBlend)
-      visual.body.rotation.x = MathUtils.lerp(
-        visual.body.rotation.x,
-        treeScratching
-          ? 0.18 + scratchBraced * 0.18 + scratchReach * 0.08
-          : sleeping
-            ? -0.04 + sleepStretch * 0.28 - sleepCurlTightness * 0.56
-            : swimming
-              ? 0.12
-              : fallen
-                ? 0.32
-                : coiling
-                  ? -0.28 - coilCompression * 0.18
-                  : stalking
-                    ? -0.3
-                    : chasingPrey
-                      ? -0.22
-                      : huntApproach
-                        ? -0.18
-                        : hunting
-                            ? -0.16 - lungeArc * 0.16
-                            : foxRaidActive
-                              ? -0.08 - predatorFightReach * 0.18 - predatorFightBiteReach * 0.08
-                                : makingDirt
-                                ? -0.2 - dirtCrouch * 0.14 + dirtCoverPull * 0.08
-                                  : 0,
-        poseBlend,
-      )
-      visual.body.rotation.z = MathUtils.lerp(
-        visual.body.rotation.z,
-        treeScratching
-          ? scratchSway * 1.6
-          : sleeping
-            ? sleepShuffle * 1.9 + sleepCurlTightness * 0.2
-            : fallen
-              ? 0.18
-              : swimming
-                ? Math.sin(visual.gaitPhase * 1.35) * 0.05
-                : chasingPrey
-                  ? MathUtils.clamp(-turnDelta * 0.62, -0.18, 0.18)
-                  : locomoting
-                    ? MathUtils.clamp(-turnDelta * 0.5, -0.12, 0.12)
-                    : dirtSway * 1.8,
-        poseBlend,
-      )
-      visual.head.rotation.x = MathUtils.lerp(visual.head.rotation.x, facePose.headPitch - actionCrouch * 0.1 - coilCompression * 0.04 - dirtCrouch * 0.08 + headNod, poseBlend)
-      visual.head.rotation.x = MathUtils.lerp(visual.head.rotation.x, visual.head.rotation.x - predatorFightBiteReach * 0.18 + predatorFightReset * 0.03, 1 - Math.exp(-deltaSeconds * 14))
-      visual.head.rotation.y = MathUtils.lerp(
-        visual.head.rotation.y,
-        treeScratching
-          ? scratchSway * 0.9 - scratchBraced * 0.06
-          : sleeping
-            ? sleepShuffle * 0.8 - sleepCurlTightness * 0.26
-            : MathUtils.clamp(turnDelta * 0.9, -0.28, 0.28) + headLookYaw * (hunting ? 0.86 : socialAction || watchfulAction ? 0.72 : locomoting ? 0.34 : 0.58) + (hunting ? 0.04 : 0) + (coiling ? 0.02 : 0) + dirtSway * 0.9 - dirtCoverPull * 0.08,
-        poseBlend,
-      )
-      visual.head.rotation.z = MathUtils.lerp(
-        visual.head.rotation.z,
-        facePose.headRoll + MathUtils.clamp(turnDelta * 0.12, -0.05, 0.05) + (!sleeping && !fallen ? Math.sin(now * 0.0011 + cat.position.x * 0.2) * 0.012 : 0),
-        1 - Math.exp(-deltaSeconds * 9),
-      )
       visual.root.rotation.y = visual.facing + CAT_MODEL_FACING_OFFSET + (sleeping ? sleepTurnAngle : 0)
-
-      const pawBlend = 1 - Math.exp(-deltaSeconds * 12)
-      for (const [index, paw] of visual.frontPaws.entries()) {
-        const sign = index === 0 ? -1 : 1
-        const phase = foreStep * (index === 0 ? 1 : -1)
-        const scratchStep = treeScratching ? Math.sin(visual.gaitPhase * 2.6 + index * Math.PI) * scratchBraced : 0
-        const dirtFrontScrape = makingDirt ? Math.sin(dirtProgress * Math.PI * 10 + index * Math.PI) * dirtCoverWindow : 0
-        const frontTurnStep = sleeping ? Math.sin(sleepTurn * Math.PI * 3.4 + index * Math.PI) * (1 - sleepCurlTightness) : 0
-        let frontTargetX = treeScratching
-          ? 0.72 + scratchBraced * 0.3 + Math.max(0, scratchStep) * 0.06
-          : makingDirt
-            ? 0.2 + dirtCrouch * 0.08 + Math.max(0, dirtFrontScrape) * 0.16
-          : sleeping
-            ? 0.34 + sleepStretch * 0.22 - sleepCurlTightness * 0.18 + frontTurnStep * 0.04
-            : 0.36
-        let frontTargetY = treeScratching
-          ? 0.74 + scratchBraced * 0.42 + Math.max(0, scratchStep) * 0.18
-          : makingDirt
-            ? 0.1 - dirtCrouch * 0.03 + Math.max(0, dirtFrontScrape) * 0.1
-          : sleeping
-            ? 0.11 + sleepStretch * 0.06 - sleepCurlTightness * 0.07 + Math.max(0, frontTurnStep) * 0.02
-            : swimming
-              ? 0.24
-              : fallen
-                ? 0.12
-                : 0.16 + Math.max(0, phase) * 0.09 - actionCrouch * 0.05 - coilCompression * 0.03 + lungeArc * 0.07
-        let frontTargetZ = treeScratching
-          ? sign * (0.18 + scratchBraced * 0.05)
-          : makingDirt
-            ? sign * (0.18 + dirtFrontScrape * 0.12)
-            : sleeping
-              ? sign * (0.22 - sleepCurlTightness * 0.1 + frontTurnStep * 0.04)
-              : sign * 0.24
-        let frontTargetRotX = treeScratching ? -0.28 - scratchBraced * 0.18 + Math.max(0, scratchStep) * 0.06 : makingDirt ? -0.24 - dirtCrouch * 0.12 + Math.max(0, dirtFrontScrape) * 0.24 : 0
-        let frontTargetRotY = treeScratching ? sign * (0.16 + scratchBraced * 0.06) : makingDirt ? sign * (0.1 + dirtFrontScrape * 0.22) : sleeping ? sign * (sleepCurlTightness * 0.22 + frontTurnStep * 0.14) : 0
-        let frontTargetRotZ = treeScratching
-          ? sign * (0.08 + scratchBraced * 0.12 + scratchStep * 0.18)
-          : makingDirt
-            ? sign * (-0.08 + dirtFrontScrape * 0.34)
-          : sleeping
-            ? sign * (-sleepStretch * 0.12 + frontTurnStep * 0.18 - sleepCurlTightness * 0.3)
-            : swimming
-              ? phase * 0.28
-              : fallen
-                ? 0
-                : coiling
-                  ? phase * 0.08 - 0.06
-                  : phase * (chasingPrey ? 0.22 : 0.16)
-        if (foxRaidEngagedAttacker) {
-          const raidPawPhase = Math.sin(predatorFightCycle + index * Math.PI * 0.9)
-          const raidScratchReach = Math.max(0, raidPawPhase)
-          const raidScratchReset = Math.max(0, -raidPawPhase)
-          frontTargetX += 0.06 + predatorFightReach * 0.34 + raidScratchReach * (0.14 + predatorFightProfile.scratchReach)
-          frontTargetY += predatorFightLift * (0.34 + predatorFightProfile.scratchLift) + raidScratchReach * (0.18 + predatorFightProfile.scratchLift) - raidScratchReset * (0.03 + predatorFightProfile.scratchReset)
-          frontTargetZ = sign * (0.18 - predatorFightReach * 0.08 + raidScratchReset * (0.05 + predatorFightProfile.scratchReset * 0.4))
-          frontTargetRotX += -0.24 - raidScratchReach * (0.18 + predatorFightProfile.scratchReach * 0.8) + predatorFightBiteReach * 0.08
-          frontTargetRotY += sign * (0.1 + raidScratchReach * (0.14 + predatorFightProfile.scratchReach * 0.4) - raidScratchReset * (0.04 + predatorFightProfile.scratchReset * 0.35))
-          frontTargetRotZ += sign * (0.22 + raidScratchReach * (0.42 + predatorFightProfile.scratchReach) - raidScratchReset * (0.16 + predatorFightProfile.scratchReset * 0.5))
-        }
-        paw.position.x = MathUtils.lerp(paw.position.x, frontTargetX, pawBlend)
-        paw.position.y = MathUtils.lerp(paw.position.y, frontTargetY, pawBlend)
-        paw.position.z = MathUtils.lerp(paw.position.z, frontTargetZ, pawBlend)
-        paw.rotation.x = MathUtils.lerp(paw.rotation.x, frontTargetRotX, pawBlend)
-        paw.rotation.y = MathUtils.lerp(paw.rotation.y, frontTargetRotY, pawBlend)
-        paw.rotation.z = MathUtils.lerp(paw.rotation.z, frontTargetRotZ, pawBlend)
-      }
-
-      for (const [index, paw] of visual.rearPaws.entries()) {
-        const sign = index === 0 ? -1 : 1
-        const phase = hindStep * (index === 0 ? 1 : -1)
-        const rearBrace = treeScratching ? Math.sin(visual.gaitPhase * 1.3 + index * 0.9) * scratchBraced : 0
-        const dirtRearBrace = makingDirt ? Math.sin(dirtProgress * Math.PI * 5 + index * 0.8) * dirtCrouch : 0
-        const rearTurnStep = sleeping ? Math.sin(sleepTurn * Math.PI * 3.4 + index * Math.PI + Math.PI * 0.5) * (1 - sleepCurlTightness) : 0
-        let rearTargetX = treeScratching
-          ? -0.5 - scratchBraced * 0.06 + rearBrace * 0.02
-          : makingDirt
-            ? -0.68 - dirtCrouch * 0.1 + Math.max(0, dirtRearBrace) * 0.04
-          : sleeping
-            ? -0.56 - sleepStretch * 0.14 + sleepCurlTightness * 0.28 - rearTurnStep * 0.04
-            : -0.58
-        let rearTargetY = treeScratching
-          ? 0.08 + scratchBraced * 0.03 + Math.max(0, rearBrace) * 0.02
-          : makingDirt
-            ? 0.11 - dirtCrouch * 0.04 + Math.max(0, dirtRearBrace) * 0.03
-          : sleeping
-            ? 0.1 + sleepStretch * 0.03 - sleepCurlTightness * 0.06 + Math.max(0, -rearTurnStep) * 0.02
-            : swimming
-              ? 0.22
-              : fallen
-                ? 0.12
-                : 0.16 + Math.max(0, phase) * 0.06 - actionCrouch * 0.04 - coilCompression * 0.04
-        let rearTargetZ = treeScratching ? sign * (0.29 + scratchBraced * 0.03) : makingDirt ? sign * (0.22 - dirtCrouch * 0.04) : sleeping ? sign * (0.23 - sleepCurlTightness * 0.12 - rearTurnStep * 0.04) : sign * 0.27
-        let rearTargetRotX = treeScratching ? 0.16 + scratchBraced * 0.1 : makingDirt ? 0.12 + dirtCrouch * 0.08 : 0
-        let rearTargetRotY = treeScratching ? sign * (-0.06 - scratchBraced * 0.04) : makingDirt ? sign * (-0.08 - dirtSway * 0.55) : sleeping ? sign * (-sleepCurlTightness * 0.18 - rearTurnStep * 0.1) : 0
-        let rearTargetRotZ = treeScratching
-          ? sign * (0.02 + scratchBraced * 0.08 + rearBrace * 0.06)
-          : makingDirt
-            ? sign * (0.04 + dirtRearBrace * 0.12)
-          : sleeping
-            ? sign * (sleepStretch * 0.08 + rearTurnStep * 0.16 + sleepCurlTightness * 0.28)
-            : swimming
-              ? phase * 0.2
-              : fallen
-                ? 0
-                : coiling
-                  ? phase * 0.06 + 0.12
-                  : phase * (chasingPrey ? 0.15 : 0.1)
-        if (foxRaidEngagedAttacker) {
-          const raidRearPhase = Math.sin(predatorFightCycle + index * Math.PI + Math.PI * 0.28)
-          const raidRearDrive = Math.max(0, raidRearPhase)
-          rearTargetX += foxRaidPouncing ? -0.08 : -0.05
-          rearTargetY += predatorFightLift * 0.1 + raidRearDrive * 0.05
-          rearTargetZ = sign * (0.24 - predatorFightReach * 0.05)
-          rearTargetRotX += 0.06 + raidRearDrive * 0.1
-          rearTargetRotZ += phase * 0.08 + raidRearDrive * 0.08
-        }
-        paw.position.x = MathUtils.lerp(paw.position.x, rearTargetX, pawBlend)
-        paw.position.y = MathUtils.lerp(paw.position.y, rearTargetY, pawBlend)
-        paw.position.z = MathUtils.lerp(paw.position.z, rearTargetZ, pawBlend)
-        paw.rotation.x = MathUtils.lerp(paw.rotation.x, rearTargetRotX, pawBlend)
-        paw.rotation.y = MathUtils.lerp(paw.rotation.y, rearTargetRotY, pawBlend)
-        paw.rotation.z = MathUtils.lerp(paw.rotation.z, rearTargetRotZ, pawBlend)
-      }
-
-      const eyeScaleY = Math.max(0.06, facePose.eyeOpen)
-      for (const [index, eye] of visual.eyes.entries()) {
-        eye.scale.y = MathUtils.lerp(eye.scale.y, eyeScaleY, 1 - Math.exp(-deltaSeconds * 14))
-        eye.scale.x = MathUtils.lerp(eye.scale.x, 0.72 + (1 - eyeScaleY) * 0.16, 1 - Math.exp(-deltaSeconds * 12))
-        const pupil = visual.pupils[index]
-        pupil.scale.y = MathUtils.lerp(pupil.scale.y, Math.max(0.08, eyeScaleY * 0.92), 1 - Math.exp(-deltaSeconds * 14))
-        pupil.position.x = MathUtils.lerp(pupil.position.x, 0.3 + (hunting ? 0.02 : 0), 1 - Math.exp(-deltaSeconds * 12))
-        const sign = index === 0 ? -1 : 1
-        const brow = visual.brows[index]
-        brow.position.y = MathUtils.lerp(brow.position.y, 0.2 + facePose.browLift, 1 - Math.exp(-deltaSeconds * 10))
-        brow.rotation.z = MathUtils.lerp(brow.rotation.z, sign * facePose.browTilt, 1 - Math.exp(-deltaSeconds * 12))
-      }
-
-      for (const [index, earRoot] of visual.earRoots.entries()) {
-        const sign = index === 0 ? -1 : 1
-        const earBlend = 1 - Math.exp(-deltaSeconds * 12)
-        const flickWave = Math.sin(now * 0.0065 + visual.gaitPhase * 0.34 + index * Math.PI * 0.82 + cat.position.x * 0.13)
-        const earFlick = !fallen ? Math.max(0, flickWave - (sleeping ? 0.94 : 0.84)) * (sleeping ? 0.16 : hunting || watchfulAction ? 0.34 : 0.24) : 0
-        const earTargetYaw = sleeping ? sign * sleepBreath * 0.18 : MathUtils.clamp(headLookYaw * 0.78 + sign * earListen + sign * earFlick * 0.12, -0.44, 0.44)
-        earRoot.rotation.z = MathUtils.lerp(earRoot.rotation.z, facePose.earPitch + sign * facePose.earSplay - earFlick * 0.28, earBlend)
-        earRoot.rotation.x = MathUtils.lerp(earRoot.rotation.x, sign * (facePose.earSplay * 0.45 + earFlick * 0.26), earBlend)
-        earRoot.rotation.y = MathUtils.lerp(earRoot.rotation.y, earTargetYaw, earBlend)
-      }
 
       this.updateSicknessCloud(visual, cat, now, deltaSeconds)
       this.updateNeedIndicators(visual, cat, now)
@@ -9320,15 +9315,59 @@ export class IsoCatsGame {
           tipYaw: predatorFightTailLash * 1.36 + Math.sin(now * 0.019 + visual.gaitPhase) * 0.28,
         }
       }
-      const tailBlend = 1 - Math.exp(-deltaSeconds * 9)
-      visual.tailBase.rotation.z = MathUtils.lerp(visual.tailBase.rotation.z, tailPose.basePitch, tailBlend)
-      visual.tailBase.rotation.y = MathUtils.lerp(
-        visual.tailBase.rotation.y,
-        tailPose.baseYaw + MathUtils.clamp(turnDelta * 0.45, -0.12, 0.12),
-        tailBlend,
-      )
-      visual.tailTip.rotation.z = MathUtils.lerp(visual.tailTip.rotation.z, tailPose.tipPitch, tailBlend)
-      visual.tailTip.rotation.y = MathUtils.lerp(visual.tailTip.rotation.y, tailPose.tipYaw, tailBlend)
+      const acting = action?.phase === 'acting'
+      poseCat(visual.model, visual.motion, {
+        now,
+        dt: deltaSeconds,
+        moved: movementDistance,
+        turnDelta,
+        fallen,
+        swimming,
+        sleeping,
+        treeScratching,
+        makingDirt,
+        hunting,
+        stalking: stalking || huntApproach,
+        coiling,
+        chasing: chasingPrey,
+        fighting: foxRaidActive,
+        fightAttacker: foxRaidEngagedAttacker,
+        fightPouncing: foxRaidPouncing,
+        fightHeld: foxRaidCaught,
+        activity: acting && action ? getCatActivity(action.actionId) : 'none',
+        activityProgress: action ? MathUtils.clamp(action.elapsedMs / Math.max(action.durationMs, 1), 0, 1) : 0,
+        sleepStretch,
+        sleepCurl: sleepCurlTightness,
+        sleepBreath,
+        sleepShuffle,
+        scratchBraced,
+        scratchReach,
+        scratchLift,
+        scratchSway,
+        scratchStep: visual.gaitPhase * 2.6,
+        dirtCrouch,
+        dirtWindow: dirtCoverWindow,
+        dirtScrape: dirtProgress * Math.PI * 10,
+        dirtSway,
+        crouch: actionCrouch,
+        coil: coilCompression,
+        lunge: lungeArc,
+        fightCycle: predatorFightCycle,
+        fightReach: predatorFightReach,
+        fightLift: predatorFightLift,
+        fightBite: predatorFightBiteReach,
+        fightScratchReach: predatorFightProfile.scratchReach,
+        fightScratchLift: predatorFightProfile.scratchLift,
+        headYaw:
+          MathUtils.clamp(turnDelta * 0.9, -0.28, 0.28) +
+          headLookYaw * (hunting ? 0.86 : socialAction || watchfulAction ? 0.72 : locomoting ? 0.34 : 0.58) +
+          dirtSway * 0.9,
+        headNod,
+        earListen,
+        face: facePose,
+        tail: tailPose,
+        night,
+      })
 
       this.updateMakeDirtDust(visual, cat, action, now, deltaSeconds)
 
@@ -9738,7 +9777,7 @@ export class IsoCatsGame {
 
     const crest = new Mesh(
       new RingGeometry(0.16, 0.28, 10),
-      new MeshStandardMaterial({ color: 0xd9c98f, side: DoubleSide, roughness: 0.9, transparent: true, opacity: 0.9 }),
+      new MeshStandardMaterial({ color: 0xd9c98f, side: DoubleSide, forceSinglePass: true, roughness: 0.9, transparent: true, opacity: 0.9 }),
     )
     crest.rotation.x = -Math.PI / 2
     crest.position.y = 1.02
@@ -9760,6 +9799,7 @@ export class IsoCatsGame {
         color: 0xf0d189,
         emissive: 0x3f2f14,
         side: DoubleSide,
+        forceSinglePass: true,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -10159,6 +10199,21 @@ export class IsoCatsGame {
       } else {
         material.opacity = 0
       }
+      visual.ring.visible = material.opacity > 0
+    }
+
+    // A ring at zero opacity still costs a draw call each; there is one on every object, prey and marker.
+    for (const visual of this.objectVisuals.values()) {
+      visual.highlight.visible = (visual.highlight.material as MeshStandardMaterial).opacity > 0
+    }
+    for (const visual of this.preyVisuals.values()) {
+      visual.highlight.visible = (visual.highlight.material as MeshStandardMaterial).opacity > 0
+    }
+    for (const visual of this.fallenMarkerVisuals.values()) {
+      visual.highlight.visible = (visual.highlight.material as MeshStandardMaterial).opacity > 0
+    }
+    if (raidHighlight) {
+      raidHighlight.visible = (raidHighlight.material as MeshStandardMaterial).opacity > 0
     }
   }
 
@@ -11282,7 +11337,7 @@ export class IsoCatsGame {
           target,
           label: object.label,
           description: object.description,
-          kindLabel: formatTargetKindLabel(object.kind),
+          kindLabel: formatObjectKindLabel(object, this.clanId),
           object,
         }
       }

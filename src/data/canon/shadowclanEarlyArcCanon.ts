@@ -41,11 +41,11 @@ export const shadowClanCanonProfiles: CatCanonProfile[] = [
     role: 'leader',
     ageLabel: 'aging leader',
     appearance: {
-      summary: 'A black tom with amber eyes, a worn pelt, and the thin, stubborn dignity of a cat carrying a damaged Clan uphill.',
+      summary: 'A black tom with yellow-green eyes, a worn pelt, and the thin, stubborn dignity of a cat carrying a damaged Clan uphill.',
       furColor: 'black',
       markings: 'smoky black coat with a paler muzzle and weathered shoulders',
-      eyeColor: 'amber',
-      eyeColorHex: 0xe0ab53,
+      eyeColor: 'yellow-green',
+      eyeColorHex: 0xb9c95a,
       meshColor: 0x2d2d32,
       accentColor: 0x55545c,
       patternType: 'smoky',
@@ -67,7 +67,7 @@ export const shadowClanCanonProfiles: CatCanonProfile[] = [
       createCanonNote('He never received nine lives, so in play he is treated as a leader with a single life.', 'textual', clanSource),
     ],
     canonAudit: audit(
-      'Nightstar is described as a black ShadowClan tom.',
+      'Nightstar is listed as an old black ShadowClan tom; the official character profile gives him yellow-green eyes.',
       'His baseline should read as tired, pragmatic, and determined to keep the Clan standing.',
       'His core seeded relationships belong around Cinderfur, Runningnose, and the warriors still choosing between loyalty and fear.',
     ),
