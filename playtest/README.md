@@ -41,7 +41,7 @@ Start the dev server from the repo root first:
 | `node audio-levels.mjs storm\|night\|max <clan>...` | Measures loudness |
 | `node audio-levels.mjs stop` | Checks that rain fades out when a storm ends |
 
-Steps files: `camps-and-drink` (sky, river, wind), `shadow-heaps` (shadow), `rat-raid` (shadow, sky).
+Steps files: `camps-and-drink` (sky, river, wind), `shadow-heaps` (shadow), `rat-raid` (shadow, sky), `heap-panels` (any clan; what the info panel calls heaps, caves, barns and fences), `raid-under-trees` (thunder; raid ring seen through a canopy, `KIND=dog-raid` etc. to pick the raid).
 
 To check the production build, run `npm run build` and `npx vite preview --host 127.0.0.1 --port 4180` in the repo root, then `PORT=4180 node launch.mjs out <clan> 10`. The other browser scripts need the dev server.
 

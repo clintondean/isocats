@@ -1725,7 +1725,8 @@ const environmentActions: ActionDefinition[] = [
     durationMs: 4200,
     summary: (context) => getActionText(context.world).relaxSummary(context.targetObject?.label),
     reason: (context) => getActionText(context.world).relaxReason(context.cat),
-    isAvailable: (context) => Boolean(context.targetObject),
+    // A rubbish heap shares the rock kind but is no place to rest.
+    isAvailable: (context) => Boolean(context.targetObject) && context.targetObject?.rockVariant !== 'rubbish-heap',
     score: (context) => context.cat.needs.boredom * 0.28 + context.cat.needs.fatigue * 0.34 + context.cat.traits.patience * 0.16,
     cooldownMs: 7000,
     onComplete: (context) => {
@@ -2696,7 +2697,9 @@ const listInteractionDefinitions = (target: WorldTargetRef, world: SimulationSna
         return []
       }
 
-      return environmentActions.filter((definition) => definition.targetKinds?.includes(targetObject.kind))
+      return environmentActions.filter(
+        (definition) => definition.targetKinds?.includes(targetObject.kind) && !(definition.id === 'relax-riverside' && targetObject.rockVariant === 'rubbish-heap'),
+      )
     }
     case 'prey': {
       const targetPrey = findPrey(world, target.id)

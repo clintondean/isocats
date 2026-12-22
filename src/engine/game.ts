@@ -7,6 +7,7 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  GreaterDepth,
   Float32BufferAttribute,
   Group,
   HemisphereLight,
@@ -483,6 +484,35 @@ function formatTargetKindLabel(value: string): string {
     .split('-')
     .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
     .join(' ')
+}
+
+/**
+ * What kind of thing an object is, for the player. Several landmarks borrow another kind's
+ * behaviour (a rubbish heap is a 'lookout-rock', a fence is a 'reed-marker'), so the raw kind
+ * would misname them.
+ */
+function formatObjectKindLabel(object: WorldObject, clanId: ClanId): string {
+  if (object.kind === 'lookout-rock') {
+    if (object.rockVariant === 'rubbish-heap') {
+      return 'Rubbish Heap'
+    }
+    return object.id.includes('cave') ? 'Cave' : 'Lookout Rock'
+  }
+  if (object.kind === 'reed-marker') {
+    switch (object.markerVariant) {
+      case 'twoleg-barn':
+        return 'Twoleg Barn'
+      case 'fence-line':
+        // The same low barrier model also marks a few verges and tunnels.
+        return /fence/i.test(object.label) ? 'Fence' : 'Landmark'
+      case 'bramble-wall':
+        return 'Thorn Barrier'
+      default:
+        // Only RiverClan's markers are stands of reeds; elsewhere they are scent lines and paths.
+        return clanId === 'river' ? 'Reed Marker' : 'Landmark'
+    }
+  }
+  return formatTargetKindLabel(object.kind)
 }
 
 function describePrey(prey: PreyState, content: ClanContentProvider): string {
@@ -6820,6 +6850,7 @@ export class IsoCatsGame {
     highlight.rotation.x = -Math.PI / 2
     highlight.position.y = 0.05
     group.add(highlight)
+    this.addSeeThroughGhost(highlight)
 
     return {
       root: group,
@@ -6851,6 +6882,13 @@ export class IsoCatsGame {
             ;(node.material as Material).dispose()
           }
         })
+      } else {
+        // The rat models are shared and kept; only the ring's see-through twin belongs to this raid.
+        root.traverse((node: Object3D) => {
+          if (node instanceof Mesh && node.userData.seeThroughGhost) {
+            ;(node.material as Material).dispose()
+          }
+        })
       }
     }
     this.predatorRaidVisual = null
@@ -6876,6 +6914,7 @@ export class IsoCatsGame {
     if (event.kind === 'rat-attack') {
       this.ratKit ??= new RatKit()
       this.ratPackVisual = new RatPackVisual(this.ratKit)
+      this.addSeeThroughGhost(this.ratPackVisual.highlight)
       root = this.ratPackVisual.root
     } else {
       this.predatorRaidVisual = this.createPredatorRaidVisual(event.kind)
@@ -7026,6 +7065,25 @@ export class IsoCatsGame {
     visual.lastPosition.set(foxRaid.predatorPosition.x, foxRaid.predatorPosition.y, foxRaid.predatorPosition.z)
   }
 
+  /**
+   * Raid rings lie on the ground, so a tree between them and the camera used to hide them. This
+   * gives a ring a fainter twin that is drawn only where something stands in front of it, so the
+   * ring shows through leaves and looks unchanged in the open.
+   */
+  private addSeeThroughGhost(ring: Mesh): void {
+    const source = ring.material as MeshStandardMaterial
+    const material = source.clone()
+    material.depthFunc = GreaterDepth
+    const ghost = new Mesh(ring.geometry, material)
+    ghost.userData.seeThroughGhost = true
+    ghost.onBeforeRender = () => {
+      material.color.copy(source.color)
+      material.emissive.copy(source.emissive)
+      material.opacity = source.opacity * 0.6
+    }
+    ring.add(ghost)
+  }
+
   private createPredatorRaidTacticalOverlay(): PredatorRaidTacticalOverlayVisual {
     const root = new Group()
     root.visible = false
@@ -7045,6 +7103,7 @@ export class IsoCatsGame {
       boundary.rotation.x = -Math.PI / 2
       boundary.position.y = 0.05
       root.add(boundary)
+      this.addSeeThroughGhost(boundary)
       return boundary
     }
 
@@ -7064,6 +7123,7 @@ export class IsoCatsGame {
     screenArc.rotation.x = -Math.PI / 2
     screenArc.position.y = 0.05
     root.add(screenArc)
+    this.addSeeThroughGhost(screenArc)
 
     const throwMarker = new Mesh(
       new RingGeometry(0.18, 0.34, 22),
@@ -7080,6 +7140,7 @@ export class IsoCatsGame {
     throwMarker.position.y = 0.07
     throwMarker.visible = false
     root.add(throwMarker)
+    this.addSeeThroughGhost(throwMarker)
 
     return {
       root,
@@ -7109,6 +7170,7 @@ export class IsoCatsGame {
       marker.rotation.x = -Math.PI / 2
       marker.position.y = 0.07
       overlay.root.add(marker)
+      this.addSeeThroughGhost(marker)
       overlay.defenderMarkers.push(marker)
     }
 
@@ -7182,6 +7244,11 @@ export class IsoCatsGame {
 
     const previousGeometry = overlay.screenArc.geometry
     overlay.screenArc.geometry = new RingGeometry(0.92, 1.06, 48, 1, start, length)
+    for (const child of overlay.screenArc.children) {
+      if (child instanceof Mesh) {
+        child.geometry = overlay.screenArc.geometry
+      }
+    }
     previousGeometry.dispose()
     overlay.screenArcStart = start
     overlay.screenArcLength = length
@@ -11282,7 +11349,7 @@ export class IsoCatsGame {
           target,
           label: object.label,
           description: object.description,
-          kindLabel: formatTargetKindLabel(object.kind),
+          kindLabel: formatObjectKindLabel(object, this.clanId),
           object,
         }
       }
