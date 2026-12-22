@@ -4,7 +4,7 @@ Use this file for repo-wide defaults. For gameplay-file specifics, also follow `
 
 ## Scope
 
-- Treat the project as an early-arc clan simulator with RiverClan as the primary implemented playable camp. If work widens playable scope, make that change explicit in the launcher flow and implementation plan.
+- Treat the project as a clan simulator with five playable camps: ThunderClan, RiverClan, ShadowClan, WindClan and SkyClan. Each clan owns its own world, terrain, roster, canon and content files; shared behaviour lives in `src/sim`. RiverClan is the only clan that fishes.
 - Keep clan-facing copy and authored behavior inside the clan content contract and per-clan provider files instead of adding ad hoc UI strings or reviving placeholder content in active flows.
 
 ## Architecture
@@ -38,6 +38,6 @@ Use this file for repo-wide defaults. For gameplay-file specifics, also follow `
 ## Build and Validation
 
 - Validate substantive changes with `npm run build`.
-- There is no automated test suite beyond the build. Say that explicitly in results and use focused browser smoke checks for launcher, persistence, events, inspection, and HUD flows.
+- There is no pass/fail test suite beyond the build. Say that explicitly in results, use the scripts in `playtest/` (see `playtest/README.md`; open items are in `docs/HANDOFF.md`), and use focused browser smoke checks for launcher, persistence, events, inspection, and HUD flows.
 - Add manual smoke checks for pause-control changes: cover pause toggle, direct speed resume, world-map return and resume, and continue vs restart launch flows.
 - On Windows, prefer `npx vite --host 127.0.0.1 --port 4173` for live validation. The app serves from `/isocats/`, so browser imports and probes must respect that base path.

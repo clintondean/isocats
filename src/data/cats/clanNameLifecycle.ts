@@ -1,4 +1,6 @@
 import type { CatNameProfile, CatState } from '../../types'
+import type { WarriorNameProfile } from '../clanContent/contract'
+import { getPrefixCandidates, getSuffixCandidates } from './generatedNewcomerContent'
 import { createClanNameProfile } from '../../sim/lifecycle'
 
 const KIT_SUFFIX = 'kit'
@@ -169,17 +171,52 @@ export function normalizeKitNameInput(raw: string): CatNameProfile | null {
   return createClanNameProfile(titleCase(cleaned), KIT_SUFFIX)
 }
 
-export function createAutoKitNameProfile(cat: CatState, existingNames: Iterable<string>): CatNameProfile {
-  const takenNames = new Set(existingNames)
+const seedFromId = (id: string): number => {
+  let seed = 0
+  for (let index = 0; index < id.length; index += 1) {
+    seed = (seed * 31 + id.charCodeAt(index)) >>> 0
+  }
+  return seed
+}
 
-  for (const prefix of prefixCandidates(cat)) {
+const rotate = <T>(values: readonly T[], seed: number): T[] => {
+  if (values.length === 0) {
+    return []
+  }
+  const offset = seed % values.length
+  return [...values.slice(offset), ...values.slice(0, offset)]
+}
+
+// Clan-born cats draw their names from the clan's own authored pools when a profile
+// is supplied, so moor kits are not handed river names. The built-in river pools
+// remain only as the fallback for callers without a profile.
+const clanPrefixCandidates = (cat: CatState, profile?: WarriorNameProfile): string[] =>
+  profile
+    ? rotate(
+        getPrefixCandidates(cat, profile).filter((prefix) => prefix !== cat.name),
+        seedFromId(cat.id),
+      )
+    : prefixCandidates(cat)
+
+const clanSuffixCandidates = (cat: CatState, profile?: WarriorNameProfile): string[] =>
+  profile ? rotate(getSuffixCandidates(cat, profile), seedFromId(cat.id)) : warriorSuffixes(cat)
+
+export function createAutoKitNameProfile(cat: CatState, existingNames: Iterable<string>, profile?: WarriorNameProfile): CatNameProfile {
+  const takenNames = new Set(existingNames)
+  const takenPrefixes = new Set([...takenNames].map((name) => name.replace(/(kit|paw)$/i, '')))
+
+  for (const prefix of clanPrefixCandidates(cat, profile)) {
+    if (takenPrefixes.has(prefix)) {
+      continue
+    }
+
     const candidate = `${prefix}${KIT_SUFFIX}`
     if (!takenNames.has(candidate)) {
       return createClanNameProfile(prefix, KIT_SUFFIX)
     }
   }
 
-  return createClanNameProfile(prefixCandidates(cat)[0] ?? 'Reed', KIT_SUFFIX)
+  return createClanNameProfile(clanPrefixCandidates(cat, profile)[0] ?? 'Reed', KIT_SUFFIX)
 }
 
 export function createApprenticeNameProfile(cat: CatState): CatNameProfile {
@@ -187,18 +224,35 @@ export function createApprenticeNameProfile(cat: CatState): CatNameProfile {
   return createClanNameProfile(prefix, APPRENTICE_SUFFIX)
 }
 
-export function createWarriorNameProfile(cat: CatState, existingNames: Iterable<string>): CatNameProfile {
+export function createWarriorNameProfile(
+  cat: CatState,
+  existingNames: Iterable<string>,
+  profile?: WarriorNameProfile,
+  clanmateNames: readonly string[] = [],
+): CatNameProfile {
   const prefix = cat.lifecycle.name.style === 'clan' ? cat.lifecycle.name.prefix : titleCase(stripToLetters(cat.name) || 'Reed')
   const takenNames = new Set(existingNames)
 
-  for (const suffix of warriorSuffixes(cat)) {
+  // Endings nobody in camp has yet come first, so littermates do not all end up as "-leap".
+  const isUsedInCamp = (suffix: string): boolean => clanmateNames.some((name) => name.endsWith(suffix))
+  const suffixes = clanSuffixCandidates(cat, profile)
+    .filter((suffix) => suffix.toLowerCase() !== prefix.toLowerCase())
+    .sort((left, right) => Number(isUsedInCamp(left)) - Number(isUsedInCamp(right)))
+  for (const suffix of suffixes) {
     const candidate = `${prefix}${suffix}`
     if (!takenNames.has(candidate)) {
       return createClanNameProfile(prefix, suffix)
     }
   }
 
-  return createClanNameProfile(prefix, warriorSuffixes(cat)[0] ?? 'stream')
+  return createClanNameProfile(prefix, suffixes[0] ?? 'heart')
+}
+
+/** Turns a fixed warrior name such as "Swiftrunner" into a name profile, keeping the cat's own prefix. */
+export function createCanonWarriorNameProfile(cat: CatState, warriorName: string): CatNameProfile {
+  const ownPrefix = cat.lifecycle.name.style === 'clan' ? cat.lifecycle.name.prefix : cat.name.replace(/(kit|paw)$/i, '')
+  const prefix = warriorName.startsWith(ownPrefix) ? ownPrefix : warriorName.slice(0, -4)
+  return createClanNameProfile(prefix, warriorName.slice(prefix.length))
 }
 
 export function createLeaderNameProfile(cat: CatState): CatNameProfile {

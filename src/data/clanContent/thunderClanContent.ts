@@ -1,8 +1,10 @@
 import { createHerbInventory } from '../herbs'
 import type { ClanContentProvider, WorldEventDefinition } from './contract'
 
-const THUNDER_GENERIC_PREFIXES = ['Oak', 'Fern', 'Bramble', 'Mouse', 'Hazel', 'Sparrow', 'Birch', 'Thorn', 'Fire', 'Stone'] as const
-const THUNDER_GENERIC_SUFFIXES = ['heart', 'fur', 'pelt', 'claw', 'step', 'storm', 'watch', 'tail', 'song', 'leap'] as const
+// Prefix and suffix pools are chosen so that no combination spells the name of a cat who already lives (or lived)
+// in the forest. Avoid adding prefixes such as Rowan, Cedar, Gorse, Finch (canon leaders once -star is added), Fire, Bramble, Thorn, Cinder, Ash, Cloud, Frost, Mouse, Fern or Sand.
+const THUNDER_GENERIC_PREFIXES = ['Alder', 'Elm', 'Linden', 'Acorn', 'Wren', 'Beetle', 'Nettle', 'Siskin', 'Lichen', 'Burdock'] as const
+const THUNDER_GENERIC_SUFFIXES = ['bark', 'leap', 'step', 'spring', 'burr', 'thicket', 'watch', 'root', 'song', 'shade'] as const
 
 const thunderClanEventDefinitions: readonly WorldEventDefinition[] = [
   { kind: 'thunderstorm', label: 'Thunderstorm', weight: 34, severity: 'moderate', durationMs: 58_000 },
@@ -34,7 +36,7 @@ export const thunderClanContent: ClanContentProvider = {
   clanId: 'thunder',
   clanName: 'ThunderClan',
   prey: {
-    supportedKinds: ['mouse', 'shrew', 'squirrel', 'bird', 'rabbit', 'fish', 'frog'],
+    supportedKinds: ['mouse', 'shrew', 'squirrel', 'bird', 'rabbit'],
     describePrey: (prey) => {
       switch (prey.kind) {
         case 'mouse':
@@ -47,11 +49,8 @@ export const thunderClanContent: ClanContentProvider = {
           return 'A forest bird that bursts from roots and leaf-shadow in a panic of wings the moment cover fails.'
         case 'rabbit':
           return 'A rabbit that trusts bramble runs, sandy turns, and raw acceleration to survive the forest floor.'
-        case 'fish':
-          return 'A quick stream fish flashing through roots, stones, and shaded blue water along ThunderClan’s eastern run.'
-        case 'frog':
-          return 'A damp green frog hugging pond weed and muddy banks until a splash or shadow sends it springing away.'
         default:
+          // ThunderClan are woodland hunters: they do not fish and leave frogs to ShadowClan.
           return `${prey.label} is prey ThunderClan can track through the forest around camp.`
       }
     },
@@ -61,9 +60,10 @@ export const thunderClanContent: ClanContentProvider = {
       squirrel: { idleSpeed: 1.02, fleeSpeed: 3.35, alertRadius: 5.5, idleRadius: 0.58, maxRadius: 3.8, zigZag: 0.44 },
       bird: { idleSpeed: 1.12, fleeSpeed: 3.45, alertRadius: 5.7, idleRadius: 0.56, maxRadius: 4, zigZag: 0.48 },
       rabbit: { idleSpeed: 1.08, fleeSpeed: 3.55, alertRadius: 5.8, idleRadius: 0.62, maxRadius: 4.2, zigZag: 0.36 },
-      fish: { idleSpeed: 0.74, fleeSpeed: 2.8, alertRadius: 4.8, idleRadius: 0.62, maxRadius: 3.6, zigZag: 0.32 },
-      frog: { idleSpeed: 0.68, fleeSpeed: 2.45, alertRadius: 4.2, idleRadius: 0.58, maxRadius: 3.1, zigZag: 0.54 },
     },
+    // Shrews, birds and rabbits live farther from camp than mice and squirrels, so they carry a higher bonus to offset
+    // the walk. Beyond that, scores are kept close together so that each cat's temperament picks its favourite quarry: patient cats wait
+    // for mice, bold ones chase squirrels, and nobody strips the few rabbits out of the forest.
     actions: [
       {
         id: 'thunder-hunt-mouse',
@@ -75,10 +75,10 @@ export const thunderClanContent: ClanContentProvider = {
         summary: 'pads through leaf litter to line up a mouse strike',
         reason: (cat) => `${cat.name} wants to hunt a mouse for ThunderClan.`,
         fatigueLimit: 87,
-        hungerWeight: 0.56,
+        hungerWeight: 0.58,
         hunterBiasWeight: 0.28,
-        scoreBonus: 6,
-        traitWeights: [{ trait: 'patience', weight: 0.08 }],
+        scoreBonus: 8,
+        traitWeights: [{ trait: 'patience', weight: 0.06 }],
       },
       {
         id: 'thunder-hunt-shrew',
@@ -91,8 +91,8 @@ export const thunderClanContent: ClanContentProvider = {
         reason: (cat) => `${cat.name} wants to catch a shrew before it vanishes into cover.`,
         fatigueLimit: 87,
         hungerWeight: 0.58,
-        hunterBiasWeight: 0.26,
-        scoreBonus: 6,
+        hunterBiasWeight: 0.28,
+        scoreBonus: 10,
         traitWeights: [{ trait: 'aggression', weight: 0.06 }],
       },
       {
@@ -105,10 +105,10 @@ export const thunderClanContent: ClanContentProvider = {
         summary: 'watches the trunks and springs after a squirrel',
         reason: (cat) => `${cat.name} wants to run down a squirrel before it reaches bark and branches.`,
         fatigueLimit: 84,
-        hungerWeight: 0.6,
-        hunterBiasWeight: 0.3,
-        scoreBonus: 8,
-        traitWeights: [{ trait: 'boldness', weight: 0.08 }],
+        hungerWeight: 0.58,
+        hunterBiasWeight: 0.28,
+        scoreBonus: 7,
+        traitWeights: [{ trait: 'boldness', weight: 0.06 }],
       },
       {
         id: 'thunder-hunt-bird',
@@ -122,8 +122,8 @@ export const thunderClanContent: ClanContentProvider = {
         fatigueLimit: 84,
         hungerWeight: 0.58,
         hunterBiasWeight: 0.28,
-        scoreBonus: 8,
-        traitWeights: [{ trait: 'playfulness', weight: 0.08 }],
+        scoreBonus: 11,
+        traitWeights: [{ trait: 'playfulness', weight: 0.06 }],
       },
       {
         id: 'thunder-hunt-rabbit',
@@ -135,10 +135,10 @@ export const thunderClanContent: ClanContentProvider = {
         summary: 'threads through bramble runs and drives after a rabbit',
         reason: (cat) => `${cat.name} wants to bring down a rabbit before it can reach thicker cover.`,
         fatigueLimit: 84,
-        hungerWeight: 0.6,
+        hungerWeight: 0.58,
         hunterBiasWeight: 0.28,
-        scoreBonus: 8,
-        traitWeights: [{ trait: 'boldness', weight: 0.1 }],
+        scoreBonus: 10,
+        traitWeights: [{ trait: 'ambition', weight: 0.06 }],
       },
     ],
     landHuntProfiles: {
@@ -270,31 +270,31 @@ export const thunderClanContent: ClanContentProvider = {
     },
   },
   actionText: {
-    patrolRouteLabels: ['ravine lip', 'oak trail', 'bramble turn', 'camp return'],
+    patrolRouteLabels: ['oak trail', 'border markers', 'bramble turn', 'homeward trail'],
     watchCampSummary: 'sits quietly and watches Clanmates and the ravine approaches',
     paceSummary: 'paces a short line through fern cover and leaf litter',
     selfGroomSummary: 'smooths leaf-dust from their fur and settles racing thoughts',
-    drinkWaterSummary: 'drinks from the forest stream in quick steady laps',
-    drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the stream.`,
-    fishFromBankSummary: 'waits by the stream bank and watches for movement in the shallows',
-    fishFromBankReason: (cat) => `${cat.name} wants a quieter hunting stop near the water without straying far from camp.`,
-    relaxLabel: 'Relax Here',
-    relaxSummary: (targetLabel) => `settles near ${targetLabel ?? 'the ravine edge'} and lets the forest quiet settle around them`,
+    drinkWaterSummary: 'crouches at the water\'s edge and laps, keeping every paw dry',
+    drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the nearest clean water.`,
+    fishFromBankSummary: 'peers at the water without much hope; ThunderClan cats are no fishers',
+    fishFromBankReason: (cat) => `${cat.name} would rather hunt under the trees than get wet paws.`,
+    relaxLabel: 'Rest Here',
+    relaxSummary: (targetLabel) => `settles by ${targetLabel ?? 'the ravine edge'}, tail tucked over paws, and listens to the forest`,
     relaxReason: (cat) => `${cat.name} wants a quieter perch with room to think.`,
     refreshHomeNestSummary: 'pulls together moss and fern lining for a home nest',
     refreshHomeNestReason: (cat) => `${cat.name} wants their nest set right before resting again.`,
     gatherMossSummary: 'works moss and soft bedding loose for nests and poultices',
     gatherMossReason: (cat) => `${cat.name} wants to keep ThunderClan bedding fresh and ready.`,
     gatherHerbReason: (cat, herbLabel) =>
-      herbLabel ? `${cat.name} heads out to gather ${herbLabel} for Spottedleaf's stores.` : `${cat.name} checks the herb patch.`,
+      herbLabel ? `${cat.name} heads out to gather ${herbLabel} for the medicine den's stores.` : `${cat.name} checks the herb patch.`,
     gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for the medicine den.`,
     missedHerbGatherThought: (cat, herbLabel) => `${cat.name} reaches the ${herbLabel} patch too late to gather anything useful.`,
     patchRegrowingThought: (cat, herbLabel) => `${cat.name} finds the ${herbLabel} patch still growing back.`,
     practicePounceSummary: 'tests footing, springs, and tight woodland turns in the hollow',
     sunOnStoneSummary: 'stretches across warm stone and lets the afternoon quiet settle in',
     sunOnStoneReason: (cat) => `${cat.name} wants warmth, stillness, and a clear look over camp.`,
-    scentMarkLabel: 'Scent-mark Brambles',
-    scentMarkSummary: 'refreshes ThunderClan scent at the bramble edge',
+    scentMarkLabel: 'Renew Scent Marker',
+    scentMarkSummary: 'renews ThunderClan\'s scent marker so no border patrol can miss it',
     scentMarkReason: (cat) => `${cat.name} wants to reaffirm ThunderClan ground.`,
   },
   herbs: {
@@ -333,7 +333,7 @@ export const thunderClanContent: ClanContentProvider = {
             tone: 'warning',
             kind: 'illness',
             title: 'Whitecough spreads through camp',
-            message: 'A rough cough passes from nest to nest, and Spottedleaf pushes ThunderClan toward dry rest before it deepens.',
+            message: 'A rough cough passes from nest to nest, and the medicine den urges dry nests and rest before it deepens.',
           }
         case 'greencough-wave':
           return {
@@ -347,7 +347,7 @@ export const thunderClanContent: ClanContentProvider = {
             tone: 'warning',
             kind: 'illness',
             title: 'Old wounds turn fever-hot',
-            message: 'Untreated scratches and bites begin to burn, and Spottedleaf\'s herbs are pressed hard to stay ahead of the heat.',
+            message: 'Untreated scratches and bites begin to burn, and the herb store is pressed hard to stay ahead of the heat.',
           }
         case 'badger-raid':
           return {
@@ -363,6 +363,13 @@ export const thunderClanContent: ClanContentProvider = {
             title: 'A dog forces its way into camp',
             message: 'The whole camp rallies against the intruder. This fight can badly injure or kill cats.',
           }
+        case 'rat-attack':
+          return {
+            tone: 'critical',
+            kind: 'predator',
+            title: 'Rats swarm the camp',
+            message: 'A pack of rats is pouring over the camp edge. ThunderClan must hold together, because rat bites fester.',
+          }
         case 'fox-raid':
           return {
             tone: 'warning',
@@ -374,8 +381,8 @@ export const thunderClanContent: ClanContentProvider = {
           return {
             tone: 'story',
             kind: 'visitor',
-            title: `${visitor?.name ?? 'An outsider'} waits at the brambles`,
-            message: 'An unfamiliar cat lingers near the camp entrance, measuring the bramble tunnel and the cats watching from within.',
+            title: `${visitor?.name ?? 'An outsider'} waits at the gorse tunnel`,
+            message: 'A strange cat sits just outside the gorse tunnel, pelt prickling, while ThunderClan eyes watch from the ravine.',
           }
         case 'kittypet-join':
           return {
@@ -391,7 +398,7 @@ export const thunderClanContent: ClanContentProvider = {
         case 'thunderstorm':
           return { tone: 'story', kind: 'weather', title: 'The thunderstorm moves on', message: 'The rain eases off the ravine walls, and ThunderClan can breathe easier again.' }
         case 'whitecough-outbreak':
-          return { tone: 'story', kind: 'illness', title: 'The coughing finally eases', message: 'Whitecough loosens its hold as the nests dry out and Spottedleaf\'s treatment begins to work.' }
+          return { tone: 'story', kind: 'illness', title: 'The coughing finally eases', message: 'Whitecough loosens its hold as the nests dry out and the medicine den\'s treatment begins to work.' }
         case 'greencough-wave':
           return { tone: 'story', kind: 'illness', title: 'The greencough crisis breaks', message: 'The sharpest edge of the sickness passes, leaving ThunderClan tired but breathing easier again.' }
         case 'infected-wound-fever':
@@ -548,15 +555,16 @@ export const thunderClanContent: ClanContentProvider = {
         return `The camp answers the new name in a low ripple of voices: "${newName}."`
       }
 
-      if (speaker.id === 'tigerclaw') {
+      // The speaker is whoever currently holds authority, so never hard-code a name here: leaders die and deputies rise.
+      if (speaker.traits.compassion < 40) {
         return origin === 'kittypet'
-          ? `Tigerclaw flicks his tail toward the camp. "${newName}," he says. "If you stay, you work hard enough to prove the name fits."`
-          : `Tigerclaw studies the newcomer without softening. "${newName}," he says. "Stand with ThunderClan and do not waste the chance."`
+          ? `${speaker.name} looks the newcomer over without warmth. "${newName}," comes the growl. "Soft paws harden or they leave. Earn the name."`
+          : `${speaker.name} studies the newcomer without softening. "${newName}. You hunt for ThunderClan now. Do not make the Clan regret it."`
       }
 
       return origin === 'kittypet'
-        ? `Bluestar dips her head once. "${newName}," she says, "learn our ways well, and ThunderClan will answer you as kin."`
-        : `Bluestar's gaze holds steady over the camp. "${newName}," she says. "Stand with ThunderClan and let the forest know your scent belongs here now."`
+        ? `From the Highrock, ${speaker.name} speaks so the whole clearing can hear. "${newName}. Learn the forest well, and ThunderClan will call you kin."`
+        : `${speaker.name} calls from the Highrock, voice carrying across the ravine. "${newName}. You came as a stranger. Stand with ThunderClan and let the forest know your scent belongs here."`
     },
     formatNewcomerRelationshipWelcome: (speakerLabel, formerName, newName, clanmateName) =>
       `${speakerLabel} welcomed ${formerName} as ${newName}, and ${clanmateName} stood witness in the clearing.`,
@@ -624,13 +632,15 @@ export const thunderClanContent: ClanContentProvider = {
     }),
   },
   text: {
-    describeFallenMarker: (marker) => `${marker.catName}'s memorial cairn marks where ThunderClan remembers a life lost to ${marker.cause.replace('-', ' ')}.`,
+    describeFallenMarker: (marker) => `${marker.catName} is buried here in the quiet earth beyond camp, where ThunderClan remembers a life lost to ${marker.cause.replace('-', ' ')}.`,
     describePredatorRaid: (event) => {
       switch (event.kind) {
         case 'dog-raid':
           return 'A hostile dog has broken into the ravine camp. ThunderClan is holding the clearing and den mouths while the raid remains active.'
         case 'badger-raid':
           return 'A badger is tearing through camp. ThunderClan is forcing it away from the nursery and medicine den before more cats are hurt.'
+        case 'rat-attack':
+          return 'Rats are swarming through camp from every side. ThunderClan is fighting back to back until the pack breaks.'
         case 'fox-raid':
           return 'A fox is slipping along the bramble edge and testing the den line while ThunderClan closes the clearing.'
         default:
@@ -674,7 +684,7 @@ export const thunderClanContent: ClanContentProvider = {
   naming: {
     generatedNarrativeData: {
       outsider: {
-        names: ['Briar', 'Rowan', 'Ash', 'Flint', 'Gorse', 'Cedar', 'Mallow', 'Pine'],
+        names: ['Yarrow', 'Flint', 'Furze', 'Juniper', 'Mallow', 'Tansy', 'Kestrel', 'Sedge'],
         ageLabels: ['young adult outsider', 'adult outsider', 'seasoned outsider'],
         arrivalSummaries: [
           'at the bramble entrance, watching the ravine as if weighing whether this camp can be trusted.',
@@ -709,7 +719,7 @@ export const thunderClanContent: ClanContentProvider = {
         tendencies: ['sleeps lightly', 'prefers clear rules', 'guards hard-won trust carefully', 'would rather prove worth than ask twice'],
       },
       kittypet: {
-        names: ['Milo', 'Poppy', 'Maple', 'Jasper', 'Honey', 'Robin', 'Clover', 'Olive'],
+        names: ['Milo', 'Tansy', 'Bramley', 'Jasper', 'Pip', 'Sorrel', 'Parsley', 'Teasel'],
         ageLabels: ['young adult kittypet', 'adult kittypet', 'soft-pawed kittypet'],
         arrivalSummaries: [
           'at the ravine entrance, startled by how different the forest feels from any Twoleg fence line.',
@@ -747,44 +757,51 @@ export const thunderClanContent: ClanContentProvider = {
     warriorNames: {
       genericPrefixes: THUNDER_GENERIC_PREFIXES,
       genericSuffixes: THUNDER_GENERIC_SUFFIXES,
-      clanReadyKittypetPrefixes: ['Maple', 'Poppy', 'Robin', 'Honey', 'Clover', 'Olive'],
+      clanReadyKittypetPrefixes: ['Tansy', 'Bramley', 'Pip', 'Sorrel', 'Parsley', 'Teasel'],
       furColorPrefixes: {
-        gray: ['Ash', 'Stone', 'Mist'],
-        dark: ['Shade', 'Crow', 'Night'],
-        brown: ['Oak', 'Bramble', 'Hazel'],
-        white: ['Cloud', 'Birch', 'Frost'],
-        gold: ['Sun', 'Honey', 'Amber'],
+        gray: ['Slate', 'Flint', 'Drizzle'],
+        dark: ['Soot', 'Rook', 'Dusk'],
+        brown: ['Acorn', 'Chestnut', 'Bark'],
+        white: ['Chalk', 'Hoar', 'Thistledown'],
+        gold: ['Tawny', 'Furze', 'Buttercup'],
       },
       patternPrefixes: {
-        solid: ['Stone', 'Oak', 'Shade'],
-        'spotted-tabby': ['Speckle', 'Dapple', 'Fern'],
-        mottled: ['Mottle', 'Patch', 'Briar'],
-        smoky: ['Smoke', 'Ash', 'Cinder'],
+        solid: ['Slate', 'Elm', 'Dusk'],
+        'spotted-tabby': ['Fleck', 'Freckle', 'Pebble'],
+        mottled: ['Mottle', 'Lichen', 'Bracket'],
+        smoky: ['Soot', 'Haze', 'Drizzle'],
       },
       eyeColorPrefixes: {
-        green: ['Fern', 'Leaf', 'Moss'],
-        blue: ['Mist', 'Rain', 'Sky'],
-        amber: ['Ember', 'Sun', 'Honey'],
+        green: ['Ivy', 'Nettle', 'Linden'],
+        blue: ['Harebell', 'Drizzle', 'Speedwell'],
+        amber: ['Tawny', 'Furze', 'Resin'],
       },
       buildPrefixes: {
-        broad: ['Oak', 'Stone', 'Boulder'],
-        steady: ['Bramble', 'Birch', 'Mouse'],
-        light: ['Swift', 'Sparrow', 'Fern'],
+        broad: ['Elm', 'Hornbeam', 'Burdock'],
+        steady: ['Alder', 'Wren', 'Beetle'],
+        light: ['Siskin', 'Midge', 'Catkin'],
       },
       tailSuffixes: {
-        sleek: ['tail', 'fur', 'step'],
-        bushy: ['tail', 'pelt', 'fur'],
-        plumed: ['tail', 'feather', 'plume'],
+        sleek: ['step', 'bark', 'shade'],
+        bushy: ['burr', 'thicket', 'bark'],
+        plumed: ['plume', 'frond', 'sweep'],
       },
       buildSuffixes: {
-        broad: ['claw', 'pelt', 'storm'],
+        broad: ['root', 'bark', 'thicket'],
         steady: ['step', 'watch'],
-        light: ['leap', 'skip', 'song'],
+        light: ['leap', 'skip', 'spring'],
       },
-      boldSuffixes: ['claw', 'storm', 'leap'],
-      patientSuffixes: ['watch', 'gaze', 'step'],
-      playfulSuffixes: ['song', 'skip', 'leap'],
-      socialSuffixes: ['heart', 'song', 'whisker'],
+      boldSuffixes: ['leap', 'spring', 'burr'],
+      patientSuffixes: ['watch', 'root', 'step'],
+      playfulSuffixes: ['skip', 'spring', 'song'],
+      socialSuffixes: ['song', 'shade', 'purr'],
+    },
+    // Swiftpaw is left out on purpose: he never received a warrior name in the books.
+    canonWarriorNames: {
+      Cinderpaw: 'Cinderpelt',
+      Brackenpaw: 'Brackenfur',
+      Cloudpaw: 'Cloudtail',
+      Fernpaw: 'Ferncloud',
     },
     createGeneratedEventCanonNote: (origin) => ({
       source: 'Generated ThunderClan event',

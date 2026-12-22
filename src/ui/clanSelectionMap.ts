@@ -54,12 +54,6 @@ interface AmbientMotionVisual {
 }
 
 interface TerritoryStyle {
-  labelScale: number
-  labelHeight: number
-  labelY: number
-  labelFontSize: number
-  labelPadding: number
-  labelBackground: string
   baseOpacity: number
   hoverOpacity: number
   baseGlowOpacity: number
@@ -73,49 +67,134 @@ interface TerritoryHitScale {
   z: number
 }
 
-const MAP_VIEW_SIZE = 68
+// World-space bounds the camera must always keep in view (x = east, z = south).
+const MAP_CONTENT_MIN_X = -108
+const MAP_CONTENT_MAX_X = 100
+const MAP_CONTENT_HALF_HEIGHT = 66
+const MAP_CONTENT_CENTER_X = (MAP_CONTENT_MIN_X + MAP_CONTENT_MAX_X) / 2
+const MAP_CONTENT_HALF_WIDTH = (MAP_CONTENT_MAX_X - MAP_CONTENT_MIN_X) / 2
 const MAP_CAMERA_HEIGHT = 84
 const MAP_TERRITORY_Y = 0.36
 const MAP_WATER_Y = 0.14
 const MAP_GLOW_Y = 0.42
 const DEFAULT_SKY = new Color(0x91b0a5)
 
+/**
+ * Launcher-owned placement of each territory on the overworld map.
+ *
+ * The forest follows the original-series layout with north at the top: WindClan's moor in the
+ * north-west, ShadowClan's pines beyond the Thunderpath in the north-east, ThunderClan's oak
+ * forest in the south-east, RiverClan inside the river bend in the south-west, and Fourtrees
+ * where the four borders meet. SkyClan's gorge is not part of the forest, so it is drawn as a
+ * separate, distant landmass rather than as a neighbour.
+ */
+interface TerritoryLayout {
+  centerX: number
+  centerZ: number
+  radiusX: number
+  radiusZ: number
+  rotation: number
+  labelX: number
+  labelZ: number
+}
+
+const TERRITORY_LAYOUT: Record<ClanId, TerritoryLayout> = {
+  wind: { centerX: -8, centerZ: -32, radiusX: 25, radiusZ: 17, rotation: 0.1, labelX: -8, labelZ: -32 },
+  shadow: { centerX: 58, centerZ: -34, radiusX: 23, radiusZ: 16, rotation: -0.08, labelX: 58, labelZ: -34 },
+  thunder: { centerX: 56, centerZ: 23, radiusX: 26, radiusZ: 20, rotation: 0.08, labelX: 56, labelZ: 23 },
+  river: { centerX: -10, centerZ: 31, radiusX: 22, radiusZ: 16, rotation: 0.16, labelX: -10, labelZ: 31 },
+  sky: { centerX: -80, centerZ: -6, radiusX: 11, radiusZ: 16, rotation: -0.14, labelX: -80, labelZ: -6 },
+}
+
 const LANDMASS_POINTS = [
-  new Vector2(-66, -54),
-  new Vector2(-31, -64),
-  new Vector2(11, -60),
-  new Vector2(53, -42),
-  new Vector2(66, -5),
-  new Vector2(58, 41),
-  new Vector2(19, 63),
-  new Vector2(-30, 59),
-  new Vector2(-63, 35),
-  new Vector2(-71, 4),
+  new Vector2(-50, -44),
+  new Vector2(-26, -60),
+  new Vector2(20, -61),
+  new Vector2(62, -58),
+  new Vector2(88, -42),
+  new Vector2(94, -5),
+  new Vector2(89, 36),
+  new Vector2(66, 57),
+  new Vector2(20, 61),
+  new Vector2(-24, 57),
+  new Vector2(-45, 40),
+  new Vector2(-51, 0),
 ]
 
+const GORGE_LANDMASS_POINTS = [
+  new Vector2(-95, -22),
+  new Vector2(-83, -31),
+  new Vector2(-68, -26),
+  new Vector2(-63, -6),
+  new Vector2(-67, 14),
+  new Vector2(-79, 22),
+  new Vector2(-93, 15),
+  new Vector2(-98, -4),
+]
+
+// The river leaves WindClan's gorge, runs along RiverClan's northern border, then turns south
+// past Sunningrocks to divide RiverClan from ThunderClan.
 const RIVER_POINTS = [
-  new Vector2(9, -68),
-  new Vector2(14, -42),
-  new Vector2(10, -15),
-  new Vector2(5, 8),
-  new Vector2(8, 34),
-  new Vector2(16, 70),
+  new Vector2(-54, -6),
+  new Vector2(-32, 4),
+  new Vector2(-8, 7),
+  new Vector2(13, 10),
+  new Vector2(21, 24),
+  new Vector2(20, 42),
+  new Vector2(14, 64),
 ]
 
-const TRIBUTARY_POINTS = [
-  new Vector2(-27, -5),
-  new Vector2(-15, -1),
-  new Vector2(-4, 2),
-  new Vector2(7, 7),
+// The Thunderpath cuts ShadowClan off from the rest of the forest.
+const THUNDERPATH_POINTS = [
+  new Vector2(97, -9),
+  new Vector2(64, -9),
+  new Vector2(41, -11),
+  new Vector2(31, -19),
+  new Vector2(27, -36),
+  new Vector2(26, -64),
 ]
 
-const NORTH_POOL_POSITION = new Vector3(16, MAP_WATER_Y + 0.03, 46)
-const LAKE_POSITION = new Vector3(12, MAP_WATER_Y + 0.03, 24)
+const GORGE_STREAM_POINTS = [
+  new Vector2(-84, -30),
+  new Vector2(-79, -14),
+  new Vector2(-81, 4),
+  new Vector2(-77, 22),
+]
+
+const FOURTREES_POSITION = new Vector2(19, -4)
+const SUNNINGROCKS_POSITION = new Vector2(27, 17)
+const HIGHSTONES_POSITION = new Vector2(-40, -47)
+const TWOLEGPLACE_POSITION = new Vector2(79, 47)
+
+interface MapLandmarkLabel {
+  text: string
+  x: number
+  z: number
+}
+
+const LANDMARK_LABELS: MapLandmarkLabel[] = [
+  { text: 'Fourtrees', x: FOURTREES_POSITION.x, z: FOURTREES_POSITION.y + 7.5 },
+  { text: 'Sunningrocks', x: SUNNINGROCKS_POSITION.x + 4, z: SUNNINGROCKS_POSITION.y - 6.5 },
+  { text: 'Highstones', x: HIGHSTONES_POSITION.x + 3, z: HIGHSTONES_POSITION.y - 7 },
+  { text: 'Twolegplace', x: TWOLEGPLACE_POSITION.x - 2, z: TWOLEGPLACE_POSITION.y + 6 },
+  { text: 'Thunderpath', x: 76, z: -12.5 },
+  { text: 'The river', x: -30, z: 9.5 },
+  { text: 'Far-off gorge', x: -80, z: 27 },
+]
 
 const FOREST_CANOPY_GEOMETRY = new SphereGeometry(1, 14, 14)
-const MOOR_PATCH_GEOMETRY = new CircleGeometry(1, 20)
-const REED_PATCH_GEOMETRY = new CircleGeometry(1, 18)
-const MIST_PATCH_GEOMETRY = new CircleGeometry(1, 36)
+const ANGULAR_CROWN_GEOMETRY = new BoxGeometry(1, 1, 1)
+// Flat patches are authored lying in the XZ plane so `scale.set(x, 1, z)` and `rotation.y`
+// behave as ground-plane radii and heading.
+const createFlatCircleGeometry = (segments: number): CircleGeometry => {
+  const geometry = new CircleGeometry(1, segments)
+  geometry.rotateX(-Math.PI / 2)
+  return geometry
+}
+const FLAT_CIRCLE_GEOMETRY = createFlatCircleGeometry(36)
+const MOOR_PATCH_GEOMETRY = createFlatCircleGeometry(20)
+const REED_PATCH_GEOMETRY = createFlatCircleGeometry(18)
+const MIST_PATCH_GEOMETRY = createFlatCircleGeometry(36)
 
 const TERRITORY_LOCAL_POINTS: Record<ClanId, Array<[number, number]>> = {
   thunder: [
@@ -192,70 +271,40 @@ const TERRITORY_LOCAL_POINTS: Record<ClanId, Array<[number, number]>> = {
 
 const TERRITORY_STYLES: Record<ClanId, TerritoryStyle> = {
   thunder: {
-    labelScale: 23.2,
-    labelHeight: 5.6,
-    labelY: 4.5,
-    labelFontSize: 110,
-    labelPadding: 104,
-    labelBackground: 'rgba(11, 21, 12, 0.94)',
-    baseOpacity: 0.34,
-    hoverOpacity: 0.54,
+    baseOpacity: 0.5,
+    hoverOpacity: 0.74,
     baseGlowOpacity: 0.14,
     hoverGlowOpacity: 0.28,
     baseGlowScale: 1.03,
     hoverGlowScale: 1.1,
   },
   river: {
-    labelScale: 24.2,
-    labelHeight: 5.8,
-    labelY: 4.45,
-    labelFontSize: 112,
-    labelPadding: 102,
-    labelBackground: 'rgba(7, 18, 20, 0.94)',
-    baseOpacity: 0.34,
-    hoverOpacity: 0.56,
+    baseOpacity: 0.5,
+    hoverOpacity: 0.74,
     baseGlowOpacity: 0.14,
     hoverGlowOpacity: 0.3,
     baseGlowScale: 1.03,
     hoverGlowScale: 1.11,
   },
   shadow: {
-    labelScale: 22.6,
-    labelHeight: 5.45,
-    labelY: 4.45,
-    labelFontSize: 106,
-    labelPadding: 102,
-    labelBackground: 'rgba(12, 18, 14, 0.95)',
-    baseOpacity: 0.3,
-    hoverOpacity: 0.5,
+    baseOpacity: 0.5,
+    hoverOpacity: 0.74,
     baseGlowOpacity: 0.12,
     hoverGlowOpacity: 0.26,
     baseGlowScale: 1.03,
     hoverGlowScale: 1.09,
   },
   wind: {
-    labelScale: 22.2,
-    labelHeight: 5.25,
-    labelY: 4.4,
-    labelFontSize: 104,
-    labelPadding: 100,
-    labelBackground: 'rgba(24, 22, 10, 0.94)',
-    baseOpacity: 0.3,
-    hoverOpacity: 0.52,
+    baseOpacity: 0.5,
+    hoverOpacity: 0.74,
     baseGlowOpacity: 0.12,
     hoverGlowOpacity: 0.28,
     baseGlowScale: 1.03,
     hoverGlowScale: 1.1,
   },
   sky: {
-    labelScale: 21.2,
-    labelHeight: 5.1,
-    labelY: 4.35,
-    labelFontSize: 100,
-    labelPadding: 100,
-    labelBackground: 'rgba(18, 22, 18, 0.95)',
-    baseOpacity: 0.28,
-    hoverOpacity: 0.5,
+    baseOpacity: 0.5,
+    hoverOpacity: 0.74,
     baseGlowOpacity: 0.12,
     hoverGlowOpacity: 0.26,
     baseGlowScale: 1.03,
@@ -263,12 +312,25 @@ const TERRITORY_STYLES: Record<ClanId, TerritoryStyle> = {
   },
 }
 
+/**
+ * Builds a shape from map-space points (x = east, y = south/world z).
+ * `ShapeGeometry` is authored in the XY plane and `rotateX(-PI / 2)` maps shape +y to world -z, so
+ * the points are mirrored here. Without this every flat shape lands on the wrong side of the map
+ * while hit-testing and accents use the unmirrored coordinates.
+ */
 const createSmoothShape = (points: Vector2[]): Shape => {
+  const mirrored = points.map((point) => new Vector2(point.x, -point.y))
   const shape = new Shape()
-  shape.moveTo(points[0].x, points[0].y)
-  shape.splineThru([...points.slice(1), points[0]])
-  shape.lineTo(points[0].x, points[0].y)
+  shape.moveTo(mirrored[0].x, mirrored[0].y)
+  shape.splineThru([...mirrored.slice(1), mirrored[0]])
+  shape.lineTo(mirrored[0].x, mirrored[0].y)
   return shape
+}
+
+const createFlatShapeGeometry = (points: Vector2[], curveSegments: number): ShapeGeometry => {
+  const geometry = new ShapeGeometry(createSmoothShape(points), curveSegments)
+  geometry.rotateX(-Math.PI / 2)
+  return geometry
 }
 
 const rotatePoint = (x: number, z: number, rotation: number): Vector2 => {
@@ -278,9 +340,9 @@ const rotatePoint = (x: number, z: number, rotation: number): Vector2 => {
 }
 
 const projectClanLocalPoint = (clanId: ClanId, localX: number, localZ: number): Vector2 => {
-  const clan = CLANS[clanId]
-  const rotated = rotatePoint(localX * clan.map.radiusX, localZ * clan.map.radiusZ, clan.map.rotation)
-  return new Vector2(clan.map.centerX + rotated.x, clan.map.centerZ + rotated.y)
+  const layout = TERRITORY_LAYOUT[clanId]
+  const rotated = rotatePoint(localX * layout.radiusX, localZ * layout.radiusZ, layout.rotation)
+  return new Vector2(layout.centerX + rotated.x, layout.centerZ + rotated.y)
 }
 
 const buildOrganicTerritoryPoints = (clanId: ClanId): Vector2[] => {
@@ -298,14 +360,6 @@ const TERRITORY_HIT_SCALE: Record<ClanId, TerritoryHitScale> = {
 const buildTerritoryHitPoints = (clanId: ClanId): Vector2[] => {
   const hitScale = TERRITORY_HIT_SCALE[clanId]
   return TERRITORY_LOCAL_POINTS[clanId].map(([localX, localZ]) => projectClanLocalPoint(clanId, localX * hitScale.x, localZ * hitScale.z))
-}
-
-const TERRITORY_HOVER_VISUALS: Record<ClanId, ClanId> = {
-  thunder: 'wind',
-  river: 'shadow',
-  shadow: 'river',
-  wind: 'thunder',
-  sky: 'sky',
 }
 
 const isPointInPolygon = (point: Vector2, polygon: Vector2[]): boolean => {
@@ -329,7 +383,7 @@ const lerpPointWidth = (startWidth: number, endWidth: number, t: number): number
   return MathUtils.lerp(startWidth, endWidth, t)
 }
 
-const createRibbonShape = (points: Vector2[], startWidth: number, endWidth: number): Shape => {
+const createRibbonGeometry = (points: Vector2[], startWidth: number, endWidth: number, curveSegments: number): ShapeGeometry => {
   const curve = new CatmullRomCurve3(points.map((point) => new Vector3(point.x, 0, point.y)), false, 'centripetal')
   const samples = 52
   const leftEdge: Vector2[] = []
@@ -349,7 +403,7 @@ const createRibbonShape = (points: Vector2[], startWidth: number, endWidth: numb
     rightEdge.push(position.clone().addScaledVector(normal, -width))
   }
 
-  return createSmoothShape([...leftEdge, ...rightEdge.reverse()])
+  return createFlatShapeGeometry([...leftEdge, ...rightEdge.reverse()], curveSegments)
 }
 
 const createClanRibbonGeometry = (
@@ -358,25 +412,21 @@ const createClanRibbonGeometry = (
   startWidth: number,
   endWidth: number,
 ): ShapeGeometry => {
-  const clan = CLANS[clanId]
-  const widthScale = Math.min(clan.map.radiusX, clan.map.radiusZ)
-  const geometry = new ShapeGeometry(
-    createRibbonShape(
-      points.map(([localX, localZ]) => projectClanLocalPoint(clanId, localX, localZ)),
-      startWidth * widthScale,
-      endWidth * widthScale,
-    ),
+  const layout = TERRITORY_LAYOUT[clanId]
+  const widthScale = Math.min(layout.radiusX, layout.radiusZ)
+  return createRibbonGeometry(
+    points.map(([localX, localZ]) => projectClanLocalPoint(clanId, localX, localZ)),
+    startWidth * widthScale,
+    endWidth * widthScale,
     26,
   )
-  geometry.rotateX(-Math.PI / 2)
-  return geometry
 }
 
 export class ClanSelectionMap {
   private readonly root: HTMLElement
   private readonly scene = new Scene()
   private readonly renderer = new WebGLRenderer({ antialias: true, alpha: false })
-  private readonly camera = new OrthographicCamera(-MAP_VIEW_SIZE, MAP_VIEW_SIZE, MAP_VIEW_SIZE, -MAP_VIEW_SIZE, 0.1, 220)
+  private readonly camera = new OrthographicCamera(-MAP_CONTENT_HALF_WIDTH, MAP_CONTENT_HALF_WIDTH, MAP_CONTENT_HALF_HEIGHT, -MAP_CONTENT_HALF_HEIGHT, 0.1, 220)
   private readonly raycaster = new Raycaster()
   private readonly mapPlane = new Plane(new Vector3(0, 1, 0), 0)
   private readonly pointer = new Vector2()
@@ -386,8 +436,15 @@ export class ClanSelectionMap {
   private readonly territoryVisuals = new Map<ClanId, TerritoryVisual>()
   private readonly animatedWaterMaterials: MeshStandardMaterial[] = []
   private readonly ambientMotionVisuals: AmbientMotionVisual[] = []
+  private readonly labelLayer = document.createElement('div')
+  private readonly territoryLabels = new Map<ClanId, HTMLButtonElement>()
+  private readonly landmarkLabels: Array<{ element: HTMLElement; x: number; z: number }> = []
+  private readonly projectionProbe = new Vector3()
   private hoveredClanId: ClanId | null = null
   private paused = false
+  private disposed = false
+  private animationFrameHandle: number | null = null
+  private resizeObserver: ResizeObserver | null = null
   private lastFrame = performance.now()
 
   public constructor(root: HTMLElement, callbacks: ClanSelectionMapCallbacks) {
@@ -397,18 +454,55 @@ export class ClanSelectionMap {
     this.configureRenderer()
     this.configureCamera()
     this.buildScene()
+    this.buildLabels()
     this.setupInput()
     this.handleResize()
     this.animate()
+  }
+
+  public dispose(): void {
+    if (this.disposed) {
+      return
+    }
+
+    this.disposed = true
+    if (this.animationFrameHandle !== null) {
+      cancelAnimationFrame(this.animationFrameHandle)
+      this.animationFrameHandle = null
+    }
+    window.removeEventListener('resize', this.handleResize)
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
+    this.scene.traverse((object) => {
+      if (!(object instanceof Mesh)) {
+        return
+      }
+      object.geometry.dispose()
+      const materials = Array.isArray(object.material) ? object.material : [object.material]
+      materials.forEach((material) => material.dispose())
+    })
+    this.renderer.dispose()
+    this.renderer.forceContextLoss()
+    this.root.replaceChildren()
   }
 
   public setPaused(paused: boolean): void {
     this.paused = paused
     this.lastFrame = performance.now()
 
-    if (!paused) {
-      this.handleResize()
-      this.renderer.render(this.scene, this.camera)
+    if (paused) {
+      this.setHoveredClan(null)
+      return
+    }
+
+    this.handleResize()
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  /** Marks the camp that is currently open (paused) behind the map, or clears the marker. */
+  public setActiveClan(clanId: ClanId | null): void {
+    for (const [labelClanId, label] of this.territoryLabels) {
+      label.classList.toggle('is-active-camp', labelClanId === clanId)
     }
   }
 
@@ -421,12 +515,101 @@ export class ClanSelectionMap {
     this.scene.background = DEFAULT_SKY
 
     window.addEventListener('resize', this.handleResize)
+    // The stage is sized by CSS grid, so it can change without a window resize (sidebar wrap,
+    // choice card appearing, screen switches). Track the host itself as well.
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize())
+      this.resizeObserver.observe(this.root)
+    }
   }
 
   private configureCamera(): void {
-    this.camera.position.set(0, MAP_CAMERA_HEIGHT, 0)
+    this.camera.position.set(MAP_CONTENT_CENTER_X, MAP_CAMERA_HEIGHT, 0)
     this.camera.up.set(0, 0, -1)
-    this.camera.lookAt(0, 0, 0)
+    this.camera.lookAt(MAP_CONTENT_CENTER_X, 0, 0)
+  }
+
+  private buildLabels(): void {
+    this.labelLayer.className = 'world-map-label-layer'
+
+    for (const landmark of LANDMARK_LABELS) {
+      const element = document.createElement('span')
+      element.className = 'map-landmark-label'
+      element.textContent = landmark.text
+      this.labelLayer.append(element)
+      this.landmarkLabels.push({ element, x: landmark.x, z: landmark.z })
+    }
+
+    for (const clanId of CLAN_ORDER) {
+      const clan = CLANS[clanId]
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'map-territory-label'
+      button.dataset.mapClanLabel = clanId
+      button.style.setProperty('--territory-accent', clan.map.accentColor)
+      const name = document.createElement('strong')
+      name.textContent = clan.name
+      const terrain = document.createElement('span')
+      terrain.textContent = clan.terrain
+      const activeBadge = document.createElement('em')
+      activeBadge.textContent = 'Camp open'
+      button.append(name, terrain, activeBadge)
+      button.setAttribute('aria-label', `${clan.name}: ${clan.terrain}`)
+
+      button.addEventListener('pointerenter', () => {
+        if (!this.paused) {
+          this.setHoveredClan(clanId)
+        }
+      })
+      button.addEventListener('pointerleave', () => {
+        if (this.hoveredClanId === clanId) {
+          this.setHoveredClan(null)
+        }
+      })
+      button.addEventListener('focus', () => {
+        if (!this.paused) {
+          this.setHoveredClan(clanId)
+        }
+      })
+      button.addEventListener('blur', () => {
+        if (this.hoveredClanId === clanId) {
+          this.setHoveredClan(null)
+        }
+      })
+      button.addEventListener('click', () => {
+        if (!this.paused) {
+          this.callbacks.onSelect(clanId)
+        }
+      })
+
+      this.labelLayer.append(button)
+      this.territoryLabels.set(clanId, button)
+    }
+
+    this.root.append(this.labelLayer)
+  }
+
+  private positionLabels(width: number, height: number): void {
+    const place = (element: HTMLElement, x: number, z: number): void => {
+      this.projectionProbe.set(x, 0, z).project(this.camera)
+      // Labels are centred on their anchor; keep the whole label inside the stage.
+      const halfWidth = element.offsetWidth / 2 + 6
+      const halfHeight = element.offsetHeight / 2 + 6
+      const left = MathUtils.clamp((this.projectionProbe.x * 0.5 + 0.5) * width, halfWidth, Math.max(halfWidth, width - halfWidth))
+      const top = MathUtils.clamp((-this.projectionProbe.y * 0.5 + 0.5) * height, halfHeight, Math.max(halfHeight, height - halfHeight))
+      element.style.left = `${left.toFixed(1)}px`
+      element.style.top = `${top.toFixed(1)}px`
+    }
+
+    this.labelLayer.classList.toggle('is-compact', width < 760 || height < 460)
+    this.camera.updateMatrixWorld()
+    for (const [clanId, label] of this.territoryLabels) {
+      const layout = TERRITORY_LAYOUT[clanId]
+      place(label, layout.labelX, layout.labelZ)
+    }
+    for (const landmark of this.landmarkLabels) {
+      place(landmark.element, landmark.x, landmark.z)
+    }
   }
 
   private buildScene(): void {
@@ -446,7 +629,7 @@ export class ClanSelectionMap {
 
   private addBackdrop(): void {
     const backdrop = new Mesh(
-      new PlaneGeometry(220, 220),
+      new PlaneGeometry(1200, 1200),
       new MeshStandardMaterial({
         color: 0x32453b,
         roughness: 1,
@@ -456,29 +639,12 @@ export class ClanSelectionMap {
     backdrop.rotation.x = -Math.PI / 2
     backdrop.position.y = -1.2
 
-    const vignette = new Mesh(
-      new CircleGeometry(96, 72),
-      new MeshBasicMaterial({
-        color: 0x0a120f,
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-      }),
-    )
-    vignette.rotation.x = -Math.PI / 2
-    vignette.position.y = -1.15
-    vignette.scale.set(1.48, 1, 1.26)
-
-    this.scene.add(backdrop, vignette)
+    this.scene.add(backdrop)
   }
 
   private addLandmass(): void {
-    const landShape = createSmoothShape(LANDMASS_POINTS)
-    const landGeometry = new ShapeGeometry(landShape, 42)
-    landGeometry.rotateX(-Math.PI / 2)
-
     const land = new Mesh(
-      landGeometry,
+      createFlatShapeGeometry(LANDMASS_POINTS, 42),
       new MeshStandardMaterial({
         color: 0x6f845c,
         roughness: 0.94,
@@ -488,7 +654,7 @@ export class ClanSelectionMap {
     land.position.y = 0
 
     const innerWash = new Mesh(
-      new CircleGeometry(1, 72),
+      FLAT_CIRCLE_GEOMETRY,
       new MeshBasicMaterial({
         color: 0xa3b270,
         transparent: true,
@@ -496,11 +662,21 @@ export class ClanSelectionMap {
         depthWrite: false,
       }),
     )
-    innerWash.rotation.x = -Math.PI / 2
-    innerWash.position.y = 0.06
-    innerWash.scale.set(88, 1, 56)
+    innerWash.position.set(22, 0.06, 0)
+    innerWash.scale.set(58, 1, 46)
 
-    this.scene.add(land, innerWash)
+    // SkyClan's gorge lies far from the forest: a separate, rockier landmass.
+    const gorgeLand = new Mesh(
+      createFlatShapeGeometry(GORGE_LANDMASS_POINTS, 32),
+      new MeshStandardMaterial({
+        color: 0x7d806a,
+        roughness: 0.96,
+        metalness: 0.03,
+      }),
+    )
+    gorgeLand.position.y = 0
+
+    this.scene.add(land, innerWash, gorgeLand)
   }
 
   private addWaterways(): void {
@@ -518,32 +694,21 @@ export class ClanSelectionMap {
     shallowWaterMaterial.emissive = new Color(0x7cc6d1)
     shallowWaterMaterial.opacity = 0.88
 
-    const river = new Mesh(new ShapeGeometry(createRibbonShape(RIVER_POINTS, 7.4, 10.4), 56), deepWaterMaterial)
-    river.geometry.rotateX(-Math.PI / 2)
+    const river = new Mesh(createRibbonGeometry(RIVER_POINTS, 2.6, 4.6, 56), deepWaterMaterial)
     river.position.y = MAP_WATER_Y
 
-    const tributary = new Mesh(new ShapeGeometry(createRibbonShape(TRIBUTARY_POINTS, 3.6, 4.6), 34), shallowWaterMaterial)
-    tributary.geometry.rotateX(-Math.PI / 2)
-    tributary.position.y = MAP_WATER_Y + 0.02
+    const gorgeStream = new Mesh(createRibbonGeometry(GORGE_STREAM_POINTS, 1.2, 1.8, 30), shallowWaterMaterial)
+    gorgeStream.position.y = MAP_WATER_Y + 0.02
 
-    const lake = new Mesh(new CircleGeometry(1, 54), shallowWaterMaterial.clone())
-    lake.rotation.x = -Math.PI / 2
-    lake.position.copy(LAKE_POSITION)
-    lake.scale.set(11.5, 1, 8.2)
-
-    const northPool = new Mesh(new CircleGeometry(1, 48), shallowWaterMaterial.clone())
-    northPool.rotation.x = -Math.PI / 2
-    northPool.position.copy(NORTH_POOL_POSITION)
-    northPool.scale.set(7.8, 1, 5.2)
-
-    this.animatedWaterMaterials.push(
-      deepWaterMaterial,
-      shallowWaterMaterial,
-      lake.material as MeshStandardMaterial,
-      northPool.material as MeshStandardMaterial,
+    const thunderpath = new Mesh(
+      createRibbonGeometry(THUNDERPATH_POINTS, 1.5, 1.5, 48),
+      new MeshStandardMaterial({ color: 0x34383a, roughness: 0.9, metalness: 0.02 }),
     )
+    thunderpath.position.y = MAP_WATER_Y + 0.01
 
-    this.scene.add(river, tributary, lake, northPool)
+    this.animatedWaterMaterials.push(deepWaterMaterial, shallowWaterMaterial)
+
+    this.scene.add(river, gorgeStream, thunderpath)
   }
 
   private addTerritories(): void {
@@ -552,9 +717,7 @@ export class ClanSelectionMap {
       const style = TERRITORY_STYLES[clanId]
       const points = buildOrganicTerritoryPoints(clanId)
       this.territoryHitAreas.set(clanId, buildTerritoryHitPoints(clanId))
-      const shape = createSmoothShape(points)
-      const geometry = new ShapeGeometry(shape, 32)
-      geometry.rotateX(-Math.PI / 2)
+      const geometry = createFlatShapeGeometry(points, 32)
 
       const fillMaterial = new MeshStandardMaterial({
         color: clan.map.color,
@@ -565,8 +728,12 @@ export class ClanSelectionMap {
         emissive: clan.map.color,
         emissiveIntensity: 0.08,
       })
+      // Geometry is authored around the territory centre so the glow and shadow scale in place
+      // instead of sliding away from the world origin.
+      const layout = TERRITORY_LAYOUT[clanId]
+      geometry.translate(-layout.centerX, 0, -layout.centerZ)
       const fill = new Mesh(geometry, fillMaterial)
-      fill.position.y = MAP_TERRITORY_Y
+      fill.position.set(layout.centerX, MAP_TERRITORY_Y, layout.centerZ)
       fill.renderOrder = 2
 
       const glowMaterial = new MeshBasicMaterial({
@@ -576,7 +743,7 @@ export class ClanSelectionMap {
         depthWrite: false,
       })
       const glow = new Mesh(geometry, glowMaterial)
-      glow.position.y = MAP_GLOW_Y
+      glow.position.set(layout.centerX, MAP_GLOW_Y, layout.centerZ)
       glow.scale.set(style.baseGlowScale, 1, style.baseGlowScale)
       glow.renderOrder = 3
 
@@ -589,7 +756,7 @@ export class ClanSelectionMap {
           depthWrite: false,
         }),
       )
-      shadow.position.y = MAP_TERRITORY_Y - 0.06
+      shadow.position.set(layout.centerX, MAP_TERRITORY_Y - 0.06, layout.centerZ)
       shadow.scale.set(1.02, 1, 1.02)
       shadow.renderOrder = 1
 
@@ -699,11 +866,12 @@ export class ClanSelectionMap {
   }
 
   private addBiomeClusters(): void {
-    this.addCanopyCluster(-30, -16, 13, 16, 0x4b6a3a, 1.9)
-    this.addCanopyCluster(25, -27, 11, 13, 0x465145, 1.7)
-    this.addMoorCluster(-25, 27, 18, 20, 0xc4bb71)
-    this.addReedCluster(31, 17, 19, 17, 0x8fb48b)
-    this.addCanopyCluster(-55, 4, 5, 7, 0x4d5d44, 1.1)
+    const { thunder, shadow, wind, river, sky } = TERRITORY_LAYOUT
+    this.addCanopyCluster(thunder.centerX, thunder.centerZ, 15, 19, 0x4b6a3a, 1.9)
+    this.addCanopyCluster(shadow.centerX, shadow.centerZ, 12, 15, 0x39463c, 1.5)
+    this.addMoorCluster(wind.centerX, wind.centerZ, 18, 20, 0xc4bb71)
+    this.addReedCluster(river.centerX, river.centerZ, 19, 15, 0x8fb48b)
+    this.addCanopyCluster(sky.centerX, sky.centerZ, 5, 9, 0x4d5d44, 0.9)
   }
 
   private addOakGrove(clanId: ClanId, crowns: Array<[number, number, number]>): void {
@@ -791,7 +959,6 @@ export class ClanSelectionMap {
       const angle = (index / count) * Math.PI * 2 + 0.2
       const radius = spread * (0.22 + ((Math.cos(index * 1.11) + 1) * 0.5) * 0.78)
       const patch = new Mesh(MOOR_PATCH_GEOMETRY, material)
-      patch.rotation.x = -Math.PI / 2
       patch.position.set(centerX + Math.cos(angle) * radius, 0.22, centerZ + Math.sin(angle) * radius)
       const scale = 1.2 + ((Math.sin(index * 1.84) + 1) * 0.5) * 2.4
       patch.scale.set(scale, 1, scale * 0.66)
@@ -811,7 +978,6 @@ export class ClanSelectionMap {
       const angle = (index / count) * Math.PI * 2 + 0.35
       const radius = spread * (0.18 + ((Math.sin(index * 0.98) + 1) * 0.5) * 0.8)
       const patch = new Mesh(REED_PATCH_GEOMETRY, material)
-      patch.rotation.x = -Math.PI / 2
       patch.position.set(centerX + Math.cos(angle) * radius, 0.26, centerZ + Math.sin(angle) * radius)
       const scale = 0.8 + ((Math.cos(index * 1.57) + 1) * 0.5) * 1.6
       patch.scale.set(scale * 0.72, 1, scale * 1.2)
@@ -820,19 +986,20 @@ export class ClanSelectionMap {
   }
 
   private addAmbientMotionLayers(): void {
-    this.addAmbientMist(-8, -34, 28, 14, 0xdce6d2, 0.04, 2.4, 1.3, 0.1, 0.035, 0.7)
-    this.addAmbientMist(20, 34, 24, 14, 0xe3ebdb, 0.045, 2.3, 1.5, 0.09, 0.035, 1.4)
-    this.addAmbientMist(-40, 8, 18, 11, 0xf1f3e4, 0.03, 1.8, 1.1, 0.08, 0.03, 2.2)
+    this.addAmbientMist(-10, -34, 26, 12, 0xdce6d2, 0.05, 2.4, 1.3, 0.1, 0.035, 0.7)
+    this.addAmbientMist(48, 34, 24, 12, 0xe3ebdb, 0.05, 2.3, 1.5, 0.09, 0.035, 1.4)
+    this.addAmbientMist(-80, -4, 14, 16, 0xf1f3e4, 0.06, 1.4, 1.1, 0.08, 0.03, 2.2)
 
-    this.addAmbientGlint(11, -36, 8.8, 2.2, 0xb8edf6, 0.16, 0.7, 1.8, 0.06, 0.08, 0.4)
-    this.addAmbientGlint(10, 1, 10.6, 2.6, 0xc8f6ff, 0.14, 0.8, 2.2, 0.05, 0.09, 1.2)
-    this.addAmbientGlint(12, 39, 8.2, 2.3, 0xd9fbff, 0.16, 0.6, 1.6, 0.05, 0.08, 1.8)
+    this.addAmbientGlint(-30, 4.4, 5.2, 1.3, 0xb8edf6, 0.18, 0.9, 0.5, 0.06, 0.08, 0.4)
+    this.addAmbientGlint(4, 8.6, 5.6, 1.4, 0xc8f6ff, 0.16, 0.9, 0.5, 0.05, 0.09, 1.2)
+    this.addAmbientGlint(20.4, 34, 1.6, 5.4, 0xd9fbff, 0.18, 0.4, 1.2, 0.05, 0.08, 1.8)
   }
 
   private addLandmarks(): void {
-    this.addFourtrees(-5, -2)
-    this.addRockCluster(17, 22, 0x9f8a62, 6, 6)
-    this.addRockCluster(-54, 38, 0xbdb9a9, 5, 10)
+    this.addFourtrees(FOURTREES_POSITION.x, FOURTREES_POSITION.y)
+    this.addRockCluster(SUNNINGROCKS_POSITION.x, SUNNINGROCKS_POSITION.y, 0xb6a27a, 5, 3.4, 0.62)
+    this.addRockCluster(HIGHSTONES_POSITION.x, HIGHSTONES_POSITION.y, 0xbdb9a9, 5, 5, 0.8)
+    this.addRockCluster(TWOLEGPLACE_POSITION.x, TWOLEGPLACE_POSITION.y, 0xb27f62, 6, 5.5, 0.9)
   }
 
   private addAccentRibbon(
@@ -867,10 +1034,10 @@ export class ClanSelectionMap {
     rotationOffset: number,
     y = MAP_TERRITORY_Y + 0.05,
   ): void {
-    const clan = CLANS[clanId]
+    const layout = TERRITORY_LAYOUT[clanId]
     const position = projectClanLocalPoint(clanId, localX, localZ)
     const ellipse = new Mesh(
-      new CircleGeometry(1, 30),
+      FLAT_CIRCLE_GEOMETRY,
       new MeshBasicMaterial({
         color,
         transparent: true,
@@ -878,10 +1045,10 @@ export class ClanSelectionMap {
         depthWrite: false,
       }),
     )
-    ellipse.rotation.x = -Math.PI / 2
-    ellipse.rotation.y = clan.map.rotation + rotationOffset
+    // Map headings turn +x toward +z, which is a negative rotation about world Y.
+    ellipse.rotation.y = -(layout.rotation + rotationOffset)
     ellipse.position.set(position.x, y, position.y)
-    ellipse.scale.set(scaleX * clan.map.radiusX, 1, scaleZ * clan.map.radiusZ)
+    ellipse.scale.set(scaleX * layout.radiusX, 1, scaleZ * layout.radiusZ)
     ellipse.renderOrder = 4
     this.scene.add(ellipse)
   }
@@ -898,9 +1065,9 @@ export class ClanSelectionMap {
     rotationOffset: number,
     heightScale: number,
   ): void {
-    const clan = CLANS[clanId]
+    const layout = TERRITORY_LAYOUT[clanId]
     const position = projectClanLocalPoint(clanId, localX, localZ)
-    const geometry = shape === 'angular' ? new BoxGeometry(1, 1, 1) : FOREST_CANOPY_GEOMETRY
+    const geometry = shape === 'angular' ? ANGULAR_CROWN_GEOMETRY : FOREST_CANOPY_GEOMETRY
     const crown = new Mesh(
       geometry,
       new MeshStandardMaterial({
@@ -910,15 +1077,8 @@ export class ClanSelectionMap {
       }),
     )
     crown.position.set(position.x, y, position.y)
-    crown.rotation.y = clan.map.rotation + rotationOffset
-
-    if (shape === 'droop') {
-      crown.scale.set(scaleX * clan.map.radiusX, heightScale, scaleZ * clan.map.radiusZ * 1.14)
-    } else if (shape === 'angular') {
-      crown.scale.set(scaleX * clan.map.radiusX, heightScale, scaleZ * clan.map.radiusZ)
-    } else {
-      crown.scale.set(scaleX * clan.map.radiusX, heightScale, scaleZ * clan.map.radiusZ)
-    }
+    crown.rotation.y = -(layout.rotation + rotationOffset)
+    crown.scale.set(scaleX * layout.radiusX, heightScale, scaleZ * layout.radiusZ * (shape === 'droop' ? 1.14 : 1))
 
     this.scene.add(crown)
   }
@@ -943,7 +1103,6 @@ export class ClanSelectionMap {
       depthWrite: false,
     })
     const mist = new Mesh(MIST_PATCH_GEOMETRY, material)
-    mist.rotation.x = -Math.PI / 2
     mist.position.set(x, 0.18, z)
     mist.scale.set(scaleX, 1, scaleZ)
     mist.renderOrder = 2
@@ -971,7 +1130,6 @@ export class ClanSelectionMap {
       depthWrite: false,
     })
     const glint = new Mesh(MIST_PATCH_GEOMETRY, material)
-    glint.rotation.x = -Math.PI / 2
     glint.position.set(x, MAP_WATER_Y + 0.04, z)
     glint.scale.set(scaleX, 1, scaleZ)
     glint.renderOrder = 4
@@ -1016,16 +1174,16 @@ export class ClanSelectionMap {
     })
 
     const trunkOffsets = [
-      [-2.8, -2.2],
-      [2.5, -2.6],
-      [-2.4, 2.4],
-      [2.3, 2.8],
+      [-2.4, -2.1],
+      [2.3, -2.3],
+      [-2.2, 2.2],
+      [2.1, 2.4],
     ]
 
     for (const [offsetX, offsetZ] of trunkOffsets) {
       const canopy = new Mesh(FOREST_CANOPY_GEOMETRY, canopyMaterial)
       canopy.position.set(centerX + offsetX, 1.6, centerZ + offsetZ)
-      canopy.scale.set(2.3, 1.9, 2.3)
+      canopy.scale.set(2.1, 1.9, 2.1)
       group.add(canopy)
     }
 
@@ -1033,7 +1191,7 @@ export class ClanSelectionMap {
     this.scene.add(group)
   }
 
-  private addRockCluster(centerX: number, centerZ: number, color: number, count: number, spread: number): void {
+  private addRockCluster(centerX: number, centerZ: number, color: number, count: number, spread: number, sizeScale = 1): void {
     const material = new MeshStandardMaterial({
       color,
       roughness: 0.94,
@@ -1043,9 +1201,9 @@ export class ClanSelectionMap {
     for (let index = 0; index < count; index += 1) {
       const angle = (index / count) * Math.PI * 2 + 0.45
       const radius = spread * (0.28 + ((Math.cos(index * 1.27) + 1) * 0.5) * 0.6)
-      const rock = new Mesh(new BoxGeometry(1, 1, 1), material)
+      const rock = new Mesh(ANGULAR_CROWN_GEOMETRY, material)
       rock.position.set(centerX + Math.cos(angle) * radius, 0.9, centerZ + Math.sin(angle) * radius)
-      rock.scale.set(2.2 + index * 0.15, 1.2 + (index % 3) * 0.42, 1.8 + ((index + 1) % 2) * 0.6)
+      rock.scale.set((2.2 + index * 0.15) * sizeScale, 1.2 + (index % 3) * 0.42, (1.8 + ((index + 1) % 2) * 0.6) * sizeScale)
       rock.rotation.y = angle * 0.82
       this.scene.add(rock)
     }
@@ -1100,9 +1258,9 @@ export class ClanSelectionMap {
         continue
       }
 
-      const clan = CLANS[clanId]
-      const deltaX = point.x - clan.map.centerX
-      const deltaZ = point.y - clan.map.centerZ
+      const layout = TERRITORY_LAYOUT[clanId]
+      const deltaX = point.x - layout.centerX
+      const deltaZ = point.y - layout.centerZ
       const distanceSquared = deltaX * deltaX + deltaZ * deltaZ
 
       if (distanceSquared < closestDistanceSquared) {
@@ -1121,24 +1279,48 @@ export class ClanSelectionMap {
 
     this.hoveredClanId = clanId
     this.renderer.domElement.style.cursor = clanId ? 'pointer' : 'default'
+    for (const [labelClanId, label] of this.territoryLabels) {
+      label.classList.toggle('is-hovered', labelClanId === clanId)
+    }
     this.callbacks.onHover(clanId)
   }
 
   private readonly handleResize = (): void => {
-    const width = Math.max(this.root.clientWidth, 1)
-    const height = Math.max(this.root.clientHeight, 1)
-    const aspect = width / height
+    if (this.disposed) {
+      return
+    }
 
-    this.renderer.setSize(width, height)
-    this.camera.left = -MAP_VIEW_SIZE * aspect
-    this.camera.right = MAP_VIEW_SIZE * aspect
-    this.camera.top = MAP_VIEW_SIZE
-    this.camera.bottom = -MAP_VIEW_SIZE
+    const width = this.root.clientWidth
+    const height = this.root.clientHeight
+    if (width < 2 || height < 2) {
+      // Hidden (display: none) while a camp is open; keep the last good size.
+      return
+    }
+
+    const aspect = width / height
+    // Contain-fit: every territory stays on screen at any aspect ratio, wide or tall.
+    const halfHeight = Math.max(MAP_CONTENT_HALF_HEIGHT, MAP_CONTENT_HALF_WIDTH / aspect)
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setSize(width, height, false)
+    this.camera.left = -halfHeight * aspect
+    this.camera.right = halfHeight * aspect
+    this.camera.top = halfHeight
+    this.camera.bottom = -halfHeight
     this.camera.updateProjectionMatrix()
+    this.positionLabels(width, height)
+    if (this.paused) {
+      return
+    }
+    this.renderer.render(this.scene, this.camera)
   }
 
   private readonly animate = (): void => {
-    requestAnimationFrame(this.animate)
+    if (this.disposed) {
+      return
+    }
+
+    this.animationFrameHandle = requestAnimationFrame(this.animate)
     const now = performance.now()
 
     if (this.paused) {
@@ -1180,7 +1362,7 @@ export class ClanSelectionMap {
 
   private updateTerritoryHighlights(now: number, deltaMs: number): void {
     const blend = 1 - Math.exp(-deltaMs / 110)
-    const hoveredVisualClanId = this.hoveredClanId ? TERRITORY_HOVER_VISUALS[this.hoveredClanId] : null
+    const hoveredVisualClanId = this.hoveredClanId
 
     for (const clanId of CLAN_ORDER) {
       const style = TERRITORY_STYLES[clanId]

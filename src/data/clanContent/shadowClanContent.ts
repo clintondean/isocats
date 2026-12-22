@@ -1,8 +1,14 @@
 import { createHerbInventory } from '../herbs'
 import type { ClanContentProvider, WorldEventDefinition } from './contract'
 
-const SHADOW_GENERIC_PREFIXES = ['Pine', 'Bog', 'Shade', 'Adder', 'Soot', 'Mire', 'Cinder', 'Marsh', 'Thorn', 'Crow'] as const
-const SHADOW_GENERIC_SUFFIXES = ['fang', 'shadow', 'claw', 'step', 'gaze', 'fur', 'scar', 'watch', 'pelt', 'nose'] as const
+// Generated names are built as prefix + suffix. Every prefix below is a marsh /
+// pine-forest word that no named book cat of the forest Clans uses, so no
+// combination can reproduce a book cat's name (the old pools could produce
+// e.g. Cinder+pelt, Ash+fur, Adder+fang, Thorn+claw). Suffixes are limited to
+// ones the shared lifecycle code recognises, so later apprentice / leader
+// renames keep working.
+const SHADOW_GENERIC_PREFIXES = ['Bog', 'Mire', 'Peat', 'Murk', 'Gloom', 'Fen', 'Tarn', 'Rook', 'Sloe', 'Hemlock', 'Pitch', 'Quag'] as const
+const SHADOW_GENERIC_SUFFIXES = ['fang', 'shadow', 'claw', 'step', 'watch', 'fur', 'pelt', 'nose', 'tail', 'leap'] as const
 
 const shadowClanEventDefinitions: readonly WorldEventDefinition[] = [
   { kind: 'thunderstorm', label: 'Thunderstorm', weight: 34, severity: 'moderate', durationMs: 58_000 },
@@ -22,10 +28,11 @@ const shadowClanEventDefinitions: readonly WorldEventDefinition[] = [
     durationMs: 82_000,
     isAvailableInSeason: (season) => season === 'leafbare',
   },
-  { kind: 'infected-wound-fever', label: 'Fevered Wounds', weight: 6, severity: 'moderate', durationMs: 54_000 },
+  { kind: 'infected-wound-fever', label: 'Rat-bite Fever', weight: 8, severity: 'moderate', durationMs: 54_000 },
   { kind: 'fox-raid', label: 'Fox in Camp', weight: 14, severity: 'moderate', durationMs: 24_000 },
-  { kind: 'badger-raid', label: 'Badger Raid', weight: 6, severity: 'severe', durationMs: 30_000 },
-  { kind: 'dog-raid', label: 'Dog Raid', weight: 5, severity: 'severe', durationMs: 27_000 },
+  { kind: 'badger-raid', label: 'Badger Raid', weight: 5, severity: 'severe', durationMs: 30_000 },
+  { kind: 'dog-raid', label: 'Dog Raid', weight: 4, severity: 'severe', durationMs: 27_000 },
+  { kind: 'rat-attack', label: 'Carrionplace Rats', weight: 14, severity: 'severe', durationMs: 26_000 },
   { kind: 'outsider-visit', label: 'Outsider Visit', weight: 18, severity: 'minor', durationMs: 52_000 },
   { kind: 'kittypet-join', label: 'Kittypet Arrival', weight: 7, severity: 'minor', durationMs: 8_000 },
 ]
@@ -34,15 +41,21 @@ export const shadowClanContent: ClanContentProvider = {
   clanId: 'shadow',
   clanName: 'ShadowClan',
   prey: {
-    supportedKinds: ['frog', 'lizard', 'mouse'],
+    supportedKinds: ['frog', 'lizard', 'mouse', 'shrew', 'bird', 'rat'],
     describePrey: (prey) => {
       switch (prey.kind) {
+        case 'rat':
+          return 'A heavy rat grown bold on Twoleg rubbish. It will turn and bite, and its bites go bad.'
         case 'frog':
-          return 'A marsh frog that springs for reeds and black water the moment a hunter commits too early.'
+          return prey.label.includes('Toad') ? 'A squat marsh toad, slower than a frog and much worse to taste.' : 'A marsh frog that springs for reeds and black water the moment a hunter commits too early.'
         case 'lizard':
           return 'A quick lizard that trusts warm stone, cracked bark, and sudden stillness to vanish from sight.'
         case 'mouse':
           return 'A dark little mouse that hugs pine roots and marsh grass when danger presses in.'
+        case 'shrew':
+          return 'A sharp-nosed shrew that works the wet needle litter and bolts for the nearest tussock.'
+        case 'bird':
+          return `A ${prey.label.toLowerCase()} picking over the wet ground, quick to lift off if a shadow moves wrong.`
         default:
           return `${prey.label} is prey ShadowClan can track through pine-dark cover.`
       }
@@ -51,6 +64,9 @@ export const shadowClanContent: ClanContentProvider = {
       frog: { idleSpeed: 0.72, fleeSpeed: 2.45, alertRadius: 4.6, idleRadius: 0.6, maxRadius: 3.1, zigZag: 0.46 },
       lizard: { idleSpeed: 0.88, fleeSpeed: 2.9, alertRadius: 4.5, idleRadius: 0.48, maxRadius: 3.1, zigZag: 0.34 },
       mouse: { idleSpeed: 0.86, fleeSpeed: 3.05, alertRadius: 5, idleRadius: 0.52, maxRadius: 3.3, zigZag: 0.42 },
+      shrew: { idleSpeed: 0.8, fleeSpeed: 2.8, alertRadius: 4.4, idleRadius: 0.46, maxRadius: 2.9, zigZag: 0.5 },
+      rat: { idleSpeed: 0.92, fleeSpeed: 2.9, alertRadius: 4.6, idleRadius: 0.5, maxRadius: 1.9, zigZag: 0.36 },
+      bird: { idleSpeed: 0.7, fleeSpeed: 3.3, alertRadius: 5.6, idleRadius: 0.6, maxRadius: 3.4, zigZag: 0.24 },
     },
     actions: [
       {
@@ -97,6 +113,53 @@ export const shadowClanContent: ClanContentProvider = {
         hunterBiasWeight: 0.28,
         scoreBonus: 6,
         traitWeights: [{ trait: 'aggression', weight: 0.08 }],
+      },
+      {
+        id: 'shadow-hunt-shrew',
+        preyKind: 'shrew',
+        label: 'Hunt Shrew',
+        huntType: 'land',
+        durationMs: 3700,
+        cooldownMs: 8400,
+        summary: 'noses along the wet needle litter and drops on a shrew',
+        reason: (cat) => `${cat.name} has picked up a shrew rustling under the needles.`,
+        fatigueLimit: 87,
+        hungerWeight: 0.57,
+        hunterBiasWeight: 0.28,
+        scoreBonus: 7,
+        traitWeights: [{ trait: 'patience', weight: 0.06 }],
+      },
+      {
+        id: 'shadow-stalk-bird',
+        preyKind: 'bird',
+        label: 'Stalk Bird',
+        huntType: 'land',
+        durationMs: 4100,
+        cooldownMs: 9600,
+        summary: 'creeps belly-low through the shadows toward a feeding bird',
+        reason: (cat) => `${cat.name} thinks a bird on the ground is worth a long, slow stalk.`,
+        fatigueLimit: 84,
+        hungerWeight: 0.52,
+        hunterBiasWeight: 0.3,
+        scoreBonus: 4,
+        traitWeights: [{ trait: 'patience', weight: 0.1 }],
+      },
+      {
+        // Rats are a last resort: a low base score and a steep hunger weight mean
+        // cats mostly go to the rubbish heaps when they are properly hungry.
+        id: 'shadow-hunt-rat',
+        preyKind: 'rat',
+        label: 'Hunt Rat',
+        huntType: 'land',
+        durationMs: 4300,
+        cooldownMs: 12_000,
+        summary: 'stalks a rat along the edge of the rubbish heaps',
+        reason: (cat) => `${cat.name} is hungry enough to risk a rat from Carrionplace.`,
+        fatigueLimit: 74,
+        hungerWeight: 0.68,
+        hunterBiasWeight: 0.26,
+        scoreBonus: 0,
+        traitWeights: [{ trait: 'boldness', weight: 0.1 }],
       },
     ],
     landHuntProfiles: {
@@ -175,17 +238,92 @@ export const shadowClanContent: ClanContentProvider = {
         successSkillGain: 1.52,
         failureSkillGain: 0.62,
       },
+      'shadow-hunt-shrew': {
+        preyKind: 'shrew',
+        stalkDistance: 1.9,
+        coilDistance: 5.8,
+        coilDurationMs: 360,
+        pounceDurationMs: 500,
+        chaseCatchIntervalMs: 700,
+        chaseCatchDistance: 1,
+        approachSpeedScale: 0.98,
+        stalkSpeedScale: 0.5,
+        pounceSpeedScale: 1.9,
+        chaseSpeedScale: 1.34,
+        startleSpookDistance: 2.4,
+        missSpookDistance: 1.7,
+        respawnMs: 27_000,
+        successHungryDelta: { hunger: -84, fatigue: 8, boredom: -9, stress: -3 },
+        successCarryDelta: { fatigue: 7, boredom: -9, stress: -1 },
+        successThought: 'drops on the shrew before it can reach its tussock.',
+        chaseSuccessThought: 'heads the shrew off at the roots and pins it.',
+        startledThought: 'squelches a paw in the mud and the shrew is gone.',
+        missedThought: 'lands a whisker short and scrambles after the shrew.',
+        giveUpThought: 'loses the shrew somewhere under the needle litter.',
+        successSkillGain: 1.48,
+        failureSkillGain: 0.6,
+      },
+      'shadow-hunt-rat': {
+        preyKind: 'rat',
+        stalkDistance: 2.2,
+        coilDistance: 6.2,
+        coilDurationMs: 420,
+        pounceDurationMs: 520,
+        chaseCatchIntervalMs: 780,
+        chaseCatchDistance: 0.96,
+        approachSpeedScale: 0.94,
+        stalkSpeedScale: 0.46,
+        pounceSpeedScale: 1.9,
+        chaseSpeedScale: 1.28,
+        startleSpookDistance: 2.4,
+        missSpookDistance: 1.8,
+        respawnMs: 36_000,
+        successHungryDelta: { hunger: -98, fatigue: 13, boredom: -12, stress: 2 },
+        successCarryDelta: { fatigue: 12, boredom: -12, stress: 2 },
+        successThought: 'bites down behind the rat’s head before it can twist round.',
+        chaseSuccessThought: 'corners the rat against the fence and finishes it quickly.',
+        startledThought: 'rattles a piece of rubbish and the rat is gone.',
+        missedThought: 'jerks back from a flash of yellow teeth and goes in again.',
+        giveUpThought: 'hears more rats moving inside the heap and backs away.',
+        successSkillGain: 1.8,
+        failureSkillGain: 0.72,
+      },
+      'shadow-stalk-bird': {
+        preyKind: 'bird',
+        stalkDistance: 2.4,
+        coilDistance: 6.8,
+        coilDurationMs: 430,
+        pounceDurationMs: 540,
+        chaseCatchIntervalMs: 760,
+        chaseCatchDistance: 0.95,
+        approachSpeedScale: 0.92,
+        stalkSpeedScale: 0.44,
+        pounceSpeedScale: 2.0,
+        chaseSpeedScale: 1.26,
+        startleSpookDistance: 3.1,
+        missSpookDistance: 2.2,
+        respawnMs: 34_000,
+        successHungryDelta: { hunger: -96, fatigue: 10, boredom: -12, stress: -4 },
+        successCarryDelta: { fatigue: 9, boredom: -12, stress: -2 },
+        successThought: 'springs out of the shadows and brings the bird down mid-flutter.',
+        chaseSuccessThought: 'snags the bird out of the air on a second leap.',
+        startledThought: 'moves a heartbeat too soon and the bird clatters up into the pines.',
+        missedThought: 'gets a mouthful of feathers and lunges again.',
+        giveUpThought: 'watches the bird settle on a branch far out of reach.',
+        successSkillGain: 1.7,
+        failureSkillGain: 0.7,
+      },
     },
   },
   actionText: {
-    patrolRouteLabels: ['pine edge', 'marsh turn', 'dark path', 'camp return'],
+    patrolRouteLabels: ['pine border', 'marsh edge', 'Thunderpath scent line', 'path back to the hollow'],
     watchCampSummary: 'sits quietly and watches Clanmates and the pine-dark camp edge',
     paceSummary: 'paces a short line through pine needles and marsh scent',
     selfGroomSummary: 'smooths damp pine-needle grit from their fur and settles their temper',
     drinkWaterSummary: 'drinks from the marsh pool in quick careful laps',
     drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the nearest safe water.`,
-    fishFromBankSummary: 'waits by the dark water and watches for movement without stepping too deep',
-    fishFromBankReason: (cat) => `${cat.name} wants a cautious hunting stop at the water's edge.`,
+    fishFromBankSummary: 'crouches by the dark water watching for frogs, paws kept dry',
+    fishFromBankReason: (cat) => `${cat.name} wants to watch the pool margin for frogs.`,
     relaxLabel: 'Settle Here',
     relaxSummary: (targetLabel) => `settles near ${targetLabel ?? 'the pine edge'} and lets the camp quiet harden around them`,
     relaxReason: (cat) => `${cat.name} wants a place to think without interruption.`,
@@ -195,7 +333,7 @@ export const shadowClanContent: ClanContentProvider = {
     gatherMossReason: (cat) => `${cat.name} wants to keep ShadowClan bedding usable despite the damp.`,
     gatherHerbReason: (cat, herbLabel) =>
       herbLabel ? `${cat.name} heads out to gather ${herbLabel} before the marsh spoils the patch.` : `${cat.name} checks the herb patch.`,
-    gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for Runningnose's stores.`,
+    gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for the medicine den stores.`,
     missedHerbGatherThought: (cat, herbLabel) => `${cat.name} reaches the ${herbLabel} patch too late to gather anything useful.`,
     patchRegrowingThought: (cat, herbLabel) => `${cat.name} finds the ${herbLabel} patch still growing back.`,
     practicePounceSummary: 'tests sharp footwork, short bursts, and hard turns in the needle hollow',
@@ -211,7 +349,7 @@ export const shadowClanContent: ClanContentProvider = {
       horsetail: 2,
       comfrey: 2,
       nettle: 1,
-      'burdock-root': 1,
+      'burdock-root': 2,
       cobweb: 2,
     }),
   },
@@ -241,7 +379,7 @@ export const shadowClanContent: ClanContentProvider = {
             tone: 'warning',
             kind: 'illness',
             title: 'Whitecough spreads through camp',
-            message: 'A rough cough passes from nest to nest, and Runningnose pushes ShadowClan toward rest before it deepens.',
+            message: 'A rough cough passes from nest to nest in the damp, and the medicine den pushes ShadowClan toward rest before it deepens.',
           }
         case 'greencough-wave':
           return {
@@ -255,7 +393,7 @@ export const shadowClanContent: ClanContentProvider = {
             tone: 'warning',
             kind: 'illness',
             title: 'Old wounds turn fever-hot',
-            message: 'Untreated scrapes and bites begin to burn, and Runningnose has too little time for every cat who needs help.',
+            message: 'Bites and scratches from the rubbish heaps begin to burn. The medicine den needs burdock root and has too little time for every cat who needs help.',
           }
         case 'badger-raid':
           return {
@@ -270,6 +408,13 @@ export const shadowClanContent: ClanContentProvider = {
             kind: 'predator',
             title: 'A dog bursts into camp',
             message: 'The whole camp rallies against the intruder. This fight can badly injure or kill cats.',
+          }
+        case 'rat-attack':
+          return {
+            tone: 'critical',
+            kind: 'predator',
+            title: 'Carrionplace rats pour into camp',
+            message: 'A pack has followed the scent of prey from the rubbish heaps and is coming through the brambles. Keep together: rat bites fester, and wounds will need burdock root.',
           }
         case 'fox-raid':
           return {
@@ -456,15 +601,20 @@ export const shadowClanContent: ClanContentProvider = {
         return `The camp answers the new name in a low ripple of voices: "${newName}."`
       }
 
-      if (speaker.id === 'blackfoot') {
+      const voice = speaker.sex === 'female' ? 'she' : 'he'
+      if (speaker.role === 'deputy') {
         return origin === 'kittypet'
-          ? `Blackfoot's gaze stays hard. "${newName}," he says. "Stay if you can stand our life. Leave if you cannot."`
-          : `Blackfoot studies the newcomer without blinking. "${newName}," he says. "If you stay, you earn the place every day."`
+          ? `${speaker.name} looks the newcomer over, whisker to tail. "${newName}," ${voice} says. "You will be cold, wet and tired here. You will also never hunt alone again."`
+          : `${speaker.name} does not blink. "${newName}," ${voice} says. "The name is given. The trust you will have to earn on patrol."`
       }
 
-      return origin === 'kittypet'
-        ? `Nightstar dips his head once. "${newName}," he says. "ShadowClan is no soft shelter. Learn fast, and stand your ground."`
-        : `Nightstar's voice stays rough but steady. "${newName}," he says. "Stand with ShadowClan now, and let your loyalty outlast your fear."`
+      if (speaker.role === 'leader') {
+        return origin === 'kittypet'
+          ? `${speaker.name} dips ${voice === 'she' ? 'her' : 'his'} head once from the Clanrock. "${newName}," ${voice} says. "ShadowClan is no soft nest. Learn the marsh quickly and it will feed you."`
+          : `${speaker.name}'s voice is rough but steady. "${newName}," ${voice} says. "You came out of the dark alone. From tonight you walk it with ShadowClan."`
+      }
+
+      return `${speaker.name} speaks for the Clan: "${newName}. Hunt well, and keep to the shadows."`
     },
     formatNewcomerRelationshipWelcome: (speakerLabel, formerName, newName, clanmateName) =>
       `${speakerLabel} welcomed ${formerName} as ${newName}, and ${clanmateName} watched the naming in silence.`,
@@ -539,6 +689,8 @@ export const shadowClanContent: ClanContentProvider = {
           return 'A hostile dog has burst into camp. ShadowClan is collapsing on it through pine-dark cover to keep it from the nests.'
         case 'badger-raid':
           return 'A badger is tearing through camp. ShadowClan is forcing it away from the den line before the marsh dark turns worse.'
+        case 'rat-attack':
+          return 'Rats from the rubbish heaps are swarming between the dens. ShadowClan is fighting back to back until the pack breaks and runs for Carrionplace.'
         case 'fox-raid':
           return 'A fox is moving through dark cover and testing the den mouths while ShadowClan closes in.'
         default:
@@ -582,7 +734,8 @@ export const shadowClanContent: ClanContentProvider = {
   naming: {
     generatedNarrativeData: {
       outsider: {
-        names: ['Mire', 'Slate', 'Adder', 'Bog', 'Soot', 'Crow', 'Thorn', 'Marsh'],
+        // Loner names double as warrior-name prefixes when the cat is admitted.
+        names: ['Mire', 'Shale', 'Rook', 'Bog', 'Peat', 'Tarn', 'Fen', 'Murk'],
         ageLabels: ['young adult outsider', 'adult outsider', 'seasoned outsider'],
         arrivalSummaries: [
           'at the pine-dark edge, watching camp as if expecting hostility before a word is spoken.',
@@ -617,7 +770,7 @@ export const shadowClanContent: ClanContentProvider = {
         tendencies: ['trusts slowly', 'prefers silence to excuses', 'keeps close track of exits', 'would rather prove worth than ask twice'],
       },
       kittypet: {
-        names: ['Ash', 'Pepper', 'Olive', 'Rook', 'Juniper', 'Moth', 'Fig', 'Pip'],
+        names: ['Biscuit', 'Pepper', 'Clove', 'Domino', 'Thyme', 'Button', 'Fig', 'Pip'],
         ageLabels: ['young adult kittypet', 'adult kittypet', 'soft-pawed kittypet'],
         arrivalSummaries: [
           'at the camp edge, uneasy enough that every shadow seems to startle them.',
@@ -655,45 +808,48 @@ export const shadowClanContent: ClanContentProvider = {
     warriorNames: {
       genericPrefixes: SHADOW_GENERIC_PREFIXES,
       genericSuffixes: SHADOW_GENERIC_SUFFIXES,
-      clanReadyKittypetPrefixes: ['Ash', 'Pepper', 'Olive', 'Juniper', 'Moth', 'Fig'],
+      clanReadyKittypetPrefixes: ['Pepper', 'Clove', 'Thyme', 'Fig'],
       furColorPrefixes: {
-        gray: ['Ash', 'Mist', 'Slate'],
-        dark: ['Shade', 'Night', 'Crow'],
-        brown: ['Bog', 'Mire', 'Pine'],
-        white: ['Frost', 'Ivory', 'Cloud'],
-        gold: ['Adder', 'Amber', 'Sedge'],
+        gray: ['Haze', 'Fog', 'Shale'],
+        dark: ['Coal', 'Sable', 'Pitch'],
+        brown: ['Peat', 'Umber', 'Bog'],
+        white: ['Drizzle', 'Lichen', 'Bittern'],
+        gold: ['Tansy', 'Resin', 'Curlew'],
       },
       patternPrefixes: {
-        solid: ['Shade', 'Stone', 'Pine'],
-        'spotted-tabby': ['Dapple', 'Speckle', 'Mottle'],
-        mottled: ['Mottle', 'Patch', 'Soot'],
-        smoky: ['Smoke', 'Ash', 'Cinder'],
+        solid: ['Murk', 'Gloom', 'Tarn'],
+        'spotted-tabby': ['Snipe', 'Grit', 'Stoat'],
+        mottled: ['Lichen', 'Silt', 'Quag'],
+        smoky: ['Char', 'Haze', 'Fog'],
       },
       eyeColorPrefixes: {
-        green: ['Adder', 'Moss', 'Bog'],
-        blue: ['Mist', 'Ice', 'Rain'],
-        amber: ['Ember', 'Amber', 'Sedge'],
+        green: ['Fen', 'Hemlock', 'Sloe'],
+        blue: ['Tarn', 'Drizzle', 'Fog'],
+        amber: ['Resin', 'Tansy', 'Rook'],
       },
       buildPrefixes: {
-        broad: ['Stone', 'Adder', 'Boulder'],
-        steady: ['Mire', 'Pine', 'Bog'],
-        light: ['Crow', 'Swift', 'Shade'],
+        broad: ['Quag', 'Stoat', 'Shale'],
+        steady: ['Mire', 'Peat', 'Fen'],
+        light: ['Gnat', 'Snipe', 'Rook'],
       },
       tailSuffixes: {
         sleek: ['tail', 'fur', 'step'],
         bushy: ['tail', 'pelt', 'fur'],
-        plumed: ['tail', 'feather', 'plume'],
+        plumed: ['tail', 'pelt', 'whisker'],
       },
       buildSuffixes: {
-        broad: ['claw', 'fang', 'scar'],
+        broad: ['claw', 'fang', 'foot'],
         steady: ['step', 'watch'],
-        light: ['skip', 'gaze', 'leap'],
+        light: ['leap', 'step', 'shadow'],
       },
-      boldSuffixes: ['fang', 'claw', 'scar'],
-      patientSuffixes: ['watch', 'gaze', 'step'],
-      playfulSuffixes: ['skip', 'leap', 'song'],
+      boldSuffixes: ['fang', 'claw', 'storm'],
+      patientSuffixes: ['watch', 'shadow', 'step'],
+      playfulSuffixes: ['leap', 'tail', 'whisker'],
       socialSuffixes: ['heart', 'whisker', 'fur'],
     },
+    // Book warrior names for apprentices on the starting roster. Brownpaw is left
+    // out because no warrior name is recorded for him.
+    canonWarriorNames: { Oakpaw: 'Oakfur' },
     createGeneratedEventCanonNote: (origin) => ({
       source: 'Generated ShadowClan event',
       confidence: 'inference',

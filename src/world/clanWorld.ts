@@ -6,6 +6,8 @@ export interface TerrainStripLandformDescriptor {
   readonly minX: number
   readonly maxX: number
   readonly renderSouthShoreline?: boolean
+  /** Ground colour of this landform's walkable top. Defaults to meadow green (0x93a167). */
+  readonly surfaceColor?: number
   getSouthEdgeZ(x: number): number
   getNorthEdgeZ(x: number): number
 }
@@ -28,6 +30,27 @@ export interface TerrainPoolWaterFeatureDescriptor {
   readonly bankRadiusX: number
   readonly bankRadiusZ: number
   readonly waterY: number
+}
+
+/**
+ * A decorative rock or earth face that gives a camp its depth (gorge cliffs, ravine sides,
+ * a moor hollow's rim). Visual only: it never affects movement, so author it just outside
+ * the ground cats can walk on. Points run along the foot of the face, in world units.
+ */
+export interface TerrainCliffWallDescriptor {
+  readonly id: string
+  readonly points: ReadonlyArray<Pick<Vector3Like, 'x' | 'z'>>
+  /** Height of the face above its foot. */
+  readonly height: number
+  /** How far the ground on top of the face runs back, away from the walkable side. */
+  readonly topDepth: number
+  /** Which side of the point order (looking along it, x right, z toward the viewer) the raised ground is on. */
+  readonly raisedSide: 'left' | 'right'
+  readonly material: 'sandstone' | 'grey-rock' | 'earth'
+  readonly faceColor?: number
+  readonly topColor?: number
+  /** What grows along the top edge. */
+  readonly topVegetation?: 'none' | 'grass' | 'scrub' | 'trees'
 }
 
 export type TerrainWaterFeatureDescriptor = TerrainStreamWaterFeatureDescriptor | TerrainPoolWaterFeatureDescriptor
@@ -54,6 +77,7 @@ export interface ClanWorldTerrainProvider {
   readonly proceduralVegetationStyle?: 'shoreline' | 'forest' | 'moor' | 'none'
   readonly stripLandforms?: readonly TerrainStripLandformDescriptor[]
   readonly waterFeatures?: readonly TerrainWaterFeatureDescriptor[]
+  readonly cliffWalls?: readonly TerrainCliffWallDescriptor[]
   getEdgeRadius(angle: number, radius: number): number
   getSurfaceHeight(x: number, z: number): number
   isPointInWater(x: number, z: number): boolean
@@ -77,6 +101,12 @@ export interface ClanWorldCameraProvider {
   readonly shadowExtentMultiplier: number
   readonly waterSpanMultiplier: number
   readonly initialCameraPose?: ClanWorldInitialCameraPose
+  /**
+   * World authoring convention for the HUD compass. Unset/false: north is -z and east
+   * is -x (the RiverClan convention). True: the world is authored with north at +z and
+   * east at +x, so the compass heading must be turned half a circle.
+   */
+  readonly northIsPositiveZ?: boolean
 }
 
 export interface ClanWorldSpawnProvider {

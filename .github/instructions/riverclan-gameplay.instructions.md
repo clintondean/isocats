@@ -9,7 +9,7 @@ applyTo:
 
 # RiverClan Gameplay Conventions
 
-- Keep clan scope explicit in user-facing flows. The current launcher lists all clans but only RiverClan is implemented today; if that changes, make the new scope obvious in the map flow and implementation plan rather than leaving partial behavior ambiguous.
+- Keep clan scope explicit in user-facing flows. All five clans in the launcher are playable. Keep clan-specific data in that clan's own world and content files, and keep shared simulation rules clan-neutral.
 - Keep story-arc scope explicit as well. Yellowcough, carrionplace sickness, and other later-arc event content are planned future additions; do not fold them into the current RiverClan slice unless the user explicitly asks for that story arc work.
 - Treat the simulation and shared data as the source of truth for gameplay. Movement heading, social queueing, prey placement, and other behavior rules should be fixed in simulation or layout code first; rendering should reflect that state rather than hiding contradictions.
 - Preserve reciprocal social behavior. If one cat initiates a social interaction that requires a response, the target cat should receive a matching high-priority response action instead of silently continuing unrelated autonomous work.

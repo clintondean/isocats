@@ -1,8 +1,59 @@
 import { createHerbInventory } from '../herbs'
 import type { ClanContentProvider, WorldEventDefinition } from './contract'
 
-const WIND_GENERIC_PREFIXES = ['Breeze', 'Heather', 'Rabbit', 'Lark', 'Swift', 'Gorse', 'Moor', 'Hare', 'Tansy', 'Cloud'] as const
-const WIND_GENERIC_SUFFIXES = ['runner', 'step', 'whisker', 'fur', 'leap', 'song', 'wind', 'tail', 'stride', 'watch'] as const
+// Generated WindClan names. Every prefix here can be combined with every suffix
+// without producing the name of a cat from the books, so the prefixes are
+// moorland words the series does not use for named characters. Suffixes are
+// limited to the ones the shared lifecycle code can split back off a name.
+const WIND_GENERIC_PREFIXES = [
+  'Plover',
+  'Curlew',
+  'Grouse',
+  'Lapwing',
+  'Linnet',
+  'Pipit',
+  'Peat',
+  'Tussock',
+  'Whin',
+  'Tor',
+  'Shale',
+  'Scree',
+  'Gale',
+  'Gust',
+  'Drizzle',
+  'Tarn',
+  'Harebell',
+  'Bilberry',
+  'Thrift',
+  'Rye',
+] as const
+const WIND_GENERIC_SUFFIXES = ['step', 'whisker', 'leap', 'watch', 'foot', 'tail', 'pelt', 'fur', 'rush', 'feather', 'claw', 'nose'] as const
+
+const CANON_KIT_LIFECYCLE_TEXT: Record<string, { relation: string; kit: string; apprentice: string; warrior: string }> = {
+  Gorse: {
+    relation: 'Morningflower',
+    kit: 'was born far from the moor while WindClan was in hiding, and was carried home as the only survivor of his litter.',
+    apprentice: 'is Morningflower\'s son and Onewhisker\'s apprentice, the kit who was carried home from exile and means to be worth the trouble.',
+    warrior: 'is Morningflower\'s son, trained by Onewhisker, who came home from exile in a warrior\'s jaws and grew up to guard the moor himself.',
+  },
+  Ember: {
+    relation: 'Whitetail and Onewhisker',
+    kit: 'is one of Whitetail\'s first litter, a grey tom-kit with two dark paws who has explored every gap in the gorse.',
+    apprentice: 'is the son of Whitetail and Onewhisker, an apprentice who starts every chase half a heartbeat too soon.',
+    warrior: 'is the son of Whitetail and Onewhisker, a grey tom who has learned to hold still before he runs.',
+  },
+  Willow: {
+    relation: 'Whitetail and Onewhisker',
+    kit: 'is Emberkit\'s littermate, a grey she-kit who watches everything and wins by waiting.',
+    apprentice: 'is the daughter of Whitetail and Onewhisker, an apprentice who reads the wind before she moves.',
+    warrior: 'is the daughter of Whitetail and Onewhisker, a grey she-cat with a cool head and quick claws.',
+  },
+}
+
+const getCanonKitText = (name: string) => {
+  const prefix = Object.keys(CANON_KIT_LIFECYCLE_TEXT).find((candidate) => new RegExp(`^${candidate}(kit|paw|[a-z]+)$`).test(name))
+  return prefix ? CANON_KIT_LIFECYCLE_TEXT[prefix] : null
+}
 
 const windClanEventDefinitions: readonly WorldEventDefinition[] = [
   { kind: 'thunderstorm', label: 'Thunderstorm', weight: 34, severity: 'moderate', durationMs: 58_000 },
@@ -34,13 +85,17 @@ export const windClanContent: ClanContentProvider = {
   clanId: 'wind',
   clanName: 'WindClan',
   prey: {
-    supportedKinds: ['rabbit', 'hare'],
+    supportedKinds: ['rabbit', 'hare', 'bird', 'mouse'],
     describePrey: (prey) => {
       switch (prey.kind) {
         case 'rabbit':
           return 'A quick rabbit built for sudden breaks across open ground and sharp turns through heather.'
         case 'hare':
           return 'A long-striding hare that punishes any hunter who commits half a heartbeat too late.'
+        case 'bird':
+          return `${prey.label}: a ground-nesting moorland bird. It has to be rushed before it gets its wings open, because nothing on the moor is tall enough to climb after it.`
+        case 'mouse':
+          return 'A small mouse working the grass roots. Hardly a mouthful, but WindClan wastes nothing in leaf-bare.'
         default:
           return `${prey.label} is prey WindClan can chase across the open moor.`
       }
@@ -48,6 +103,8 @@ export const windClanContent: ClanContentProvider = {
     behaviorByKind: {
       rabbit: { idleSpeed: 1.08, fleeSpeed: 3.55, alertRadius: 5.8, idleRadius: 0.62, maxRadius: 4.2, zigZag: 0.36 },
       hare: { idleSpeed: 1.14, fleeSpeed: 3.8, alertRadius: 6.1, idleRadius: 0.66, maxRadius: 4.5, zigZag: 0.34 },
+      bird: { idleSpeed: 1.1, fleeSpeed: 3.4, alertRadius: 5.9, idleRadius: 0.56, maxRadius: 3.6, zigZag: 0.5 },
+      mouse: { idleSpeed: 0.84, fleeSpeed: 2.9, alertRadius: 4.6, idleRadius: 0.48, maxRadius: 2.6, zigZag: 0.42 },
     },
     actions: [
       {
@@ -62,7 +119,7 @@ export const windClanContent: ClanContentProvider = {
         fatigueLimit: 84,
         hungerWeight: 0.6,
         hunterBiasWeight: 0.28,
-        scoreBonus: 8,
+        scoreBonus: 13,
         traitWeights: [{ trait: 'boldness', weight: 0.1 }],
       },
       {
@@ -77,8 +134,38 @@ export const windClanContent: ClanContentProvider = {
         fatigueLimit: 82,
         hungerWeight: 0.62,
         hunterBiasWeight: 0.3,
-        scoreBonus: 10,
+        scoreBonus: 9,
         traitWeights: [{ trait: 'boldness', weight: 0.12 }],
+      },
+      {
+        id: 'wind-hunt-bird',
+        preyKind: 'bird',
+        label: 'Rush Moor Bird',
+        huntType: 'land',
+        durationMs: 4200,
+        cooldownMs: 9400,
+        summary: 'flattens into the heather and rushes a ground bird before it can lift off',
+        reason: (cat) => `${cat.name} has spotted a bird feeding on the open grass and means to reach it before it flies.`,
+        fatigueLimit: 84,
+        hungerWeight: 0.54,
+        hunterBiasWeight: 0.26,
+        scoreBonus: 4,
+        traitWeights: [{ trait: 'patience', weight: 0.08 }],
+      },
+      {
+        id: 'wind-hunt-mouse',
+        preyKind: 'mouse',
+        label: 'Hunt Mouse',
+        huntType: 'land',
+        durationMs: 3800,
+        cooldownMs: 8800,
+        summary: 'follows a rustle through the tussocks after a mouse',
+        reason: (cat) => `${cat.name} will settle for a mouse from the grass roots if the rabbits are running wide.`,
+        fatigueLimit: 86,
+        hungerWeight: 0.5,
+        hunterBiasWeight: 0.22,
+        scoreBonus: 0,
+        traitWeights: [{ trait: 'patience', weight: 0.1 }],
       },
     ],
     landHuntProfiles: {
@@ -132,27 +219,77 @@ export const windClanContent: ClanContentProvider = {
         successSkillGain: 1.78,
         failureSkillGain: 0.68,
       },
+      'wind-hunt-bird': {
+        preyKind: 'bird',
+        stalkDistance: 2.4,
+        coilDistance: 6.6,
+        coilDurationMs: 360,
+        pounceDurationMs: 500,
+        chaseCatchIntervalMs: 720,
+        chaseCatchDistance: 1.08,
+        approachSpeedScale: 0.94,
+        stalkSpeedScale: 0.46,
+        pounceSpeedScale: 2.12,
+        chaseSpeedScale: 1.46,
+        startleSpookDistance: 3.0,
+        missSpookDistance: 1.9,
+        respawnMs: 32_000,
+        successHungryDelta: { hunger: -88, fatigue: 10, boredom: -10, stress: -3 },
+        successCarryDelta: { fatigue: 9, boredom: -10, stress: -1 },
+        successThought: 'covers the last tail-lengths in a blur and pins the bird before its wings are open.',
+        chaseSuccessThought: 'runs under the low-flying bird and pulls it out of the air.',
+        startledThought: 'lifts a head too high above the heather and the bird clatters up into the wind.',
+        missedThought: 'snatches a mouthful of feathers and tears after the bird as it skims the grass.',
+        giveUpThought: 'watches the bird climb out of reach. There are no trees here, and no cat follows prey into the sky.',
+        successSkillGain: 1.62,
+        failureSkillGain: 0.66,
+      },
+      'wind-hunt-mouse': {
+        preyKind: 'mouse',
+        stalkDistance: 2.0,
+        coilDistance: 6.0,
+        coilDurationMs: 360,
+        pounceDurationMs: 500,
+        chaseCatchIntervalMs: 700,
+        chaseCatchDistance: 1.0,
+        approachSpeedScale: 0.98,
+        stalkSpeedScale: 0.5,
+        pounceSpeedScale: 1.96,
+        chaseSpeedScale: 1.4,
+        startleSpookDistance: 2.5,
+        missSpookDistance: 1.7,
+        respawnMs: 28_000,
+        successHungryDelta: { hunger: -78, fatigue: 7, boredom: -9, stress: -3 },
+        successCarryDelta: { fatigue: 7, boredom: -9, stress: -1 },
+        successThought: 'traps the mouse against a tussock with one quick paw.',
+        chaseSuccessThought: 'heads the mouse off before it reaches its hole.',
+        startledThought: 'sets the grass rustling and the mouse is gone down a root gap.',
+        missedThought: 'lands a whisker short and scrabbles after the mouse.',
+        giveUpThought: 'leaves the mouse to its hole. A rabbit would have been worth the digging.',
+        successSkillGain: 1.48,
+        failureSkillGain: 0.6,
+      },
     },
   },
   actionText: {
-    patrolRouteLabels: ['ridge line', 'far heather', 'gorse turn', 'camp return'],
+    patrolRouteLabels: ['near ridge', 'far heather', 'border scent line', 'homeward grass'],
     watchCampSummary: 'sits quietly and watches Clanmates and the open moor beyond camp',
     paceSummary: 'paces a short line along the wind-cut edge of camp',
     selfGroomSummary: 'smooths wind-tangled fur and settles racing thoughts',
-    drinkWaterSummary: 'drinks from the hollow in quick steady laps',
-    drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the nearest water hollow.`,
-    fishFromBankSummary: 'waits by the water hollow and watches the surface without lingering long',
+    drinkWaterSummary: 'crouches at the water and drinks in quick steady laps, ears turning',
+    drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the nearest spring or pool.`,
+    fishFromBankSummary: 'pauses at the water\'s edge and studies the surface, though no moor cat would dream of fishing',
     fishFromBankReason: (cat) => `${cat.name} wants a quick stop at the water before moving again.`,
     relaxLabel: 'Rest Here',
     relaxSummary: (targetLabel) => `settles near ${targetLabel ?? 'the ridge'} and lets the wind pass over them`,
     relaxReason: (cat) => `${cat.name} wants space, air, and a clear view.`,
-    refreshHomeNestSummary: 'pulls together heather and bedding for a home nest',
+    refreshHomeNestSummary: 'works fresh heather and a tuft of sheep\'s wool into a home nest',
     refreshHomeNestReason: (cat) => `${cat.name} wants their nest dry and ready before the weather turns.`,
-    gatherMossSummary: 'works dry bedding loose for nests and medicine',
+    gatherMossSummary: 'pulls dry grass, heather tips and scraps of moss together for bedding',
     gatherMossReason: (cat) => `${cat.name} wants to keep WindClan bedding ready against wind and cold.`,
     gatherHerbReason: (cat, herbLabel) =>
       herbLabel ? `${cat.name} heads out to gather ${herbLabel} before the wind strips the patch bare.` : `${cat.name} checks the herb patch.`,
-    gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for Barkface's stores.`,
+    gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for the medicine den's stores.`,
     missedHerbGatherThought: (cat, herbLabel) => `${cat.name} reaches the ${herbLabel} patch too late to gather anything useful.`,
     patchRegrowingThought: (cat, herbLabel) => `${cat.name} finds the ${herbLabel} patch still growing back.`,
     practicePounceSummary: 'tests spring, timing, and fast starts in the training dip',
@@ -191,14 +328,14 @@ export const windClanContent: ClanContentProvider = {
             tone: 'warning',
             kind: 'weather',
             title: 'Storm winds rake the moor',
-            message: 'Rain and wind lash across camp. Cats caught outside will grow stressed and chilled until the storm passes.',
+            message: 'Rain and wind lash across the hollow. Most of WindClan sleeps in the open, so cats crowd in under the gorse, and any caught outside grow stressed and chilled until the storm passes.',
           }
         case 'whitecough-outbreak':
           return {
             tone: 'warning',
             kind: 'illness',
             title: 'Whitecough spreads through camp',
-            message: 'A cold rasp passes through the nests, and Barkface pushes WindClan toward rest before it deepens.',
+            message: 'A cold rasp passes from nest to nest in the open grass, and the medicine den is soon full of coughing.',
           }
         case 'greencough-wave':
           return {
@@ -212,7 +349,7 @@ export const windClanContent: ClanContentProvider = {
             tone: 'warning',
             kind: 'illness',
             title: 'Old wounds turn fever-hot',
-            message: 'Untreated scratches and bites begin to burn, and Barkface has to stretch every herb bundle further.',
+            message: 'Untreated scratches and bites begin to burn, and every herb bundle has to stretch further.',
           }
         case 'badger-raid':
           return {
@@ -227,6 +364,13 @@ export const windClanContent: ClanContentProvider = {
             kind: 'predator',
             title: 'A dog bursts into camp',
             message: 'The whole camp rallies against the intruder. This fight can badly injure or kill cats.',
+          }
+        case 'rat-attack':
+          return {
+            tone: 'critical',
+            kind: 'predator',
+            title: 'Rats swarm the camp',
+            message: 'A pack of rats is pouring over the camp edge. WindClan must hold together, because rat bites fester.',
           }
         case 'fox-raid':
           return {
@@ -373,7 +517,7 @@ export const windClanContent: ClanContentProvider = {
       tone: 'story',
       kind: 'succession',
       title: `${newLeaderName} rises to leadership`,
-      message: `${newLeaderName} now stands as leader of WindClan, carrying the Clan through grief without letting it lose its stride.`,
+      message: `${newLeaderName} has made the journey over the moor to the Moonstone and come home with nine lives, to lead WindClan from the Tallrock.`,
     }),
     createDeputySuccessionCeremonyAlert: (newDeputyName, leaderName) => ({
       tone: 'story',
@@ -420,8 +564,8 @@ export const windClanContent: ClanContentProvider = {
       }
 
       return origin === 'kittypet'
-        ? `Tallstar lifts his head into the wind. "${newName}," he says. "Let WindClan teach you how to stand on open ground without fear."`
-        : `Tallstar's voice carries cleanly across camp. "${newName}," he says. "Stand with WindClan now, and let the moor know your scent belongs here."`
+        ? `${speaker.name} lifts ${speaker.sex === 'female' ? 'her' : 'his'} head into the wind. "${newName}," ${speaker.sex === 'female' ? 'she' : 'he'} says. "Let WindClan teach you how to stand on open ground without fear."`
+        : `${speaker.name}'s voice carries cleanly across camp. "${newName}," ${speaker.sex === 'female' ? 'she' : 'he'} says. "Stand with WindClan now, and let the moor know your scent belongs here."`
     },
     formatNewcomerRelationshipWelcome: (speakerLabel, formerName, newName, clanmateName) =>
       `${speakerLabel} welcomed ${formerName} as ${newName}, and ${clanmateName} watched the naming on open ground.`,
@@ -447,25 +591,32 @@ export const windClanContent: ClanContentProvider = {
     createNewbornStory: (motherName, fatherName) => `A newborn WindClan kit born to ${motherName}${fatherName ? ` and ${fatherName}` : ''}.`,
     createNewbornBackstory: (motherName, fatherName) => `This kit was born in WindClan's nursery to ${motherName}${fatherName ? ` and ${fatherName}` : ''}.`,
     createKitLifecycleText: (kitName, relationLine, role, moonAge) => {
+      const canonText = getCanonKitText(kitName)
       if (role === 'kit') {
         return {
-          story: `${kitName} is a WindClan kit born${relationLine}.`,
-          backstory: `${kitName} was born in WindClan's nursery${relationLine}.`,
+          story: canonText ? `${kitName} ${canonText.kit}` : `${kitName} is a WindClan kit born${relationLine}.`,
+          backstory: canonText
+            ? `${kitName} was born to ${canonText.relation} and is growing up in the gorse nursery on the rim of the hollow.`
+            : `${kitName} was born in WindClan's gorse-walled nursery${relationLine}.`,
           ageLabel: moonAge < 1 ? 'newborn kit' : moonAge < 3.5 ? 'young kit' : 'kit',
         }
       }
 
       if (role === 'apprentice') {
         return {
-          story: `${kitName} is a WindClan apprentice learning the moor ways after being born${relationLine}.`,
-          backstory: `${kitName} was born in WindClan and later received their apprentice name in a clan ceremony.`,
+          story: canonText ? `${kitName} ${canonText.apprentice}` : `${kitName} is a WindClan apprentice learning to run the moor after being born${relationLine}.`,
+          backstory: canonText
+            ? `${kitName} was born to ${canonText.relation} and received an apprentice name beneath the Tallrock.`
+            : `${kitName} was born in WindClan and received an apprentice name beneath the Tallrock.`,
           ageLabel: moonAge < 8 ? 'young apprentice' : 'apprentice',
         }
       }
 
       return {
-        story: `${kitName} is a WindClan warrior who was born${relationLine}.`,
-        backstory: `${kitName} was born in WindClan, trained as an apprentice, and later received a warrior name in ceremony.`,
+        story: canonText ? `${kitName} ${canonText.warrior}` : `${kitName} is a WindClan warrior who was born${relationLine}.`,
+        backstory: canonText
+          ? `${kitName} was born to ${canonText.relation}, trained on the open moor, and was given a warrior name beneath the Tallrock.`
+          : `${kitName} was born in WindClan, trained on the open moor, and was given a warrior name beneath the Tallrock.`,
         ageLabel: moonAge < 18 ? 'young warrior' : 'warrior',
       }
     },
@@ -496,6 +647,8 @@ export const windClanContent: ClanContentProvider = {
           return 'A hostile dog has broken into camp. WindClan is trying to keep it out on the open ground and away from the nursery.'
         case 'badger-raid':
           return 'A badger is tearing through camp. WindClan is forcing it off the camp hollow before more cats are trapped at close quarters.'
+        case 'rat-attack':
+          return 'Rats are swarming through camp from every side. WindClan is fighting back to back until the pack breaks.'
         case 'fox-raid':
           return 'A fox is testing the gorse line and den mouths while WindClan cuts off its way through camp.'
         default:
@@ -539,7 +692,7 @@ export const windClanContent: ClanContentProvider = {
   naming: {
     generatedNarrativeData: {
       outsider: {
-        names: ['Heather', 'Moor', 'Slate', 'Gorse', 'Breeze', 'Thistle', 'Clover', 'Pale'],
+        names: ['Burr', 'Teasel', 'Vetch', 'Dunlin', 'Tansy', 'Harrier', 'Whimbrel', 'Drover'],
         ageLabels: ['young adult outsider', 'adult outsider', 'seasoned outsider'],
         arrivalSummaries: [
           'on the camp rim, watching the open ground as if measuring every possible escape.',
@@ -574,7 +727,7 @@ export const windClanContent: ClanContentProvider = {
         tendencies: ['reads danger early', 'keeps moving if left too long alone', 'prefers plain answers', 'would rather prove worth than ask twice'],
       },
       kittypet: {
-        names: ['Milo', 'Poppy', 'Clover', 'Finch', 'Honey', 'Pip', 'Willow', 'Olive'],
+        names: ['Milo', 'Biscuit', 'Tilly', 'Jasper', 'Nutmeg', 'Pip', 'Dottie', 'Barnaby'],
         ageLabels: ['young adult kittypet', 'adult kittypet', 'soft-pawed kittypet'],
         arrivalSummaries: [
           'at the edge of the moor, startled by how wide and exposed everything feels.',
@@ -612,44 +765,49 @@ export const windClanContent: ClanContentProvider = {
     warriorNames: {
       genericPrefixes: WIND_GENERIC_PREFIXES,
       genericSuffixes: WIND_GENERIC_SUFFIXES,
-      clanReadyKittypetPrefixes: ['Poppy', 'Clover', 'Finch', 'Honey', 'Willow', 'Olive'],
+      clanReadyKittypetPrefixes: ['Nutmeg', 'Pip'],
       furColorPrefixes: {
-        gray: ['Mist', 'Cloud', 'Ash'],
-        dark: ['Night', 'Crow', 'Shade'],
-        brown: ['Heather', 'Gorse', 'Moor'],
-        white: ['Frost', 'Cloud', 'Snow'],
-        gold: ['Sun', 'Amber', 'Lark'],
+        gray: ['Pewter', 'Drizzle', 'Haze'],
+        dark: ['Peat', 'Jet', 'Murk'],
+        brown: ['Tussock', 'Furrow', 'Bent'],
+        white: ['Hail', 'Cotton', 'Quartz'],
+        gold: ['Whin', 'Straw', 'Rye'],
       },
       patternPrefixes: {
-        solid: ['Cloud', 'Stone', 'Moor'],
-        'spotted-tabby': ['Dapple', 'Speckle', 'Heather'],
-        mottled: ['Mottle', 'Patch', 'Gorse'],
-        smoky: ['Smoke', 'Mist', 'Ash'],
+        solid: ['Shale', 'Peat', 'Tor'],
+        'spotted-tabby': ['Plover', 'Curlew', 'Grouse'],
+        mottled: ['Lichen', 'Pipit', 'Scree'],
+        smoky: ['Drizzle', 'Haze', 'Gale'],
       },
       eyeColorPrefixes: {
-        green: ['Heather', 'Moss', 'Leaf'],
-        blue: ['Sky', 'Rain', 'Mist'],
-        amber: ['Sun', 'Amber', 'Lark'],
+        green: ['Bilberry', 'Bent', 'Thrift'],
+        blue: ['Harebell', 'Tarn', 'Drizzle'],
+        amber: ['Whin', 'Kestrel', 'Linnet'],
       },
       buildPrefixes: {
-        broad: ['Stone', 'Gorse', 'Boulder'],
-        steady: ['Heather', 'Moor', 'Rabbit'],
-        light: ['Swift', 'Lark', 'Breeze'],
+        broad: ['Tor', 'Quartz', 'Burrow'],
+        steady: ['Tussock', 'Grouse', 'Peat'],
+        light: ['Gust', 'Linnet', 'Plover'],
       },
       tailSuffixes: {
-        sleek: ['tail', 'fur', 'step'],
+        sleek: ['tail', 'step', 'whisker'],
         bushy: ['tail', 'pelt', 'fur'],
-        plumed: ['tail', 'feather', 'plume'],
+        plumed: ['feather', 'tail', 'pelt'],
       },
       buildSuffixes: {
-        broad: ['stride', 'claw', 'pelt'],
+        broad: ['claw', 'pelt', 'foot'],
         steady: ['step', 'watch'],
-        light: ['runner', 'leap', 'song'],
+        light: ['leap', 'rush', 'foot'],
       },
-      boldSuffixes: ['stride', 'runner', 'claw'],
-      patientSuffixes: ['watch', 'gaze', 'step'],
-      playfulSuffixes: ['song', 'skip', 'leap'],
-      socialSuffixes: ['heart', 'song', 'whisker'],
+      boldSuffixes: ['rush', 'claw', 'leap'],
+      patientSuffixes: ['watch', 'step', 'nose'],
+      playfulSuffixes: ['leap', 'whisker', 'rush'],
+      socialSuffixes: ['whisker', 'feather', 'fur'],
+    },
+    // Gorsepaw is missing on purpose: he died an apprentice and never had a warrior name.
+    canonWarriorNames: {
+      Emberpaw: 'Emberfoot',
+      Willowpaw: 'Willowclaw',
     },
     createGeneratedEventCanonNote: (origin) => ({
       source: 'Generated WindClan event',

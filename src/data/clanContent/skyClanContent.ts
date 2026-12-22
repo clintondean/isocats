@@ -1,11 +1,17 @@
 import { createHerbInventory } from '../herbs'
 import type { ClanContentProvider, WorldEventDefinition } from './contract'
 
-const SKY_GENERIC_PREFIXES = ['Sky', 'Stone', 'Wren', 'Pine', 'Echo', 'Cloud', 'Gorge', 'Sparrow', 'Cliff', 'Petal'] as const
-const SKY_GENERIC_SUFFIXES = ['climb', 'flight', 'step', 'song', 'claw', 'watch', 'leap', 'tail', 'fall', 'wing'] as const
+// Name parts for generated joiners. Every prefix here is deliberately one that no
+// named SkyClan cat carries (no Leaf-, Sharp-, Echo-, Sparrow-, Cherry-, Petal-,
+// Patch-, Clover-, Wasp-, Ebony-, Billy-, Rock-, Bounce-, Tiny-, Sage-, Mint-,
+// Cloud-, Sky-, Rain-, Hawk-, Plum-, Shrew-, Fallow-, Stone-, ...), and the
+// combinations with the suffix lists below were checked against the wider cast,
+// so a newcomer can never be handed a book character's name.
+const SKY_GENERIC_PREFIXES = ['Gorge', 'Cliff', 'Ledge', 'Crag', 'Scree', 'Swift', 'Martin', 'Harrier', 'Thrift', 'Gust'] as const
+const SKY_GENERIC_SUFFIXES = ['climb', 'flight', 'step', 'spring', 'claw', 'watch', 'leap', 'stride', 'fall', 'wing'] as const
 
 const skyClanEventDefinitions: readonly WorldEventDefinition[] = [
-  { kind: 'thunderstorm', label: 'Thunderstorm', weight: 34, severity: 'moderate', durationMs: 58_000 },
+  { kind: 'thunderstorm', label: 'Gorge Storm', weight: 26, severity: 'moderate', durationMs: 58_000 },
   {
     kind: 'whitecough-outbreak',
     label: 'Whitecough Outbreak',
@@ -22,48 +28,80 @@ const skyClanEventDefinitions: readonly WorldEventDefinition[] = [
     durationMs: 82_000,
     isAvailableInSeason: (season) => season === 'leafbare',
   },
-  { kind: 'infected-wound-fever', label: 'Fevered Wounds', weight: 6, severity: 'moderate', durationMs: 54_000 },
-  { kind: 'fox-raid', label: 'Fox in Camp', weight: 14, severity: 'moderate', durationMs: 24_000 },
-  { kind: 'badger-raid', label: 'Badger Raid', weight: 6, severity: 'severe', durationMs: 30_000 },
-  { kind: 'dog-raid', label: 'Dog Raid', weight: 5, severity: 'severe', durationMs: 27_000 },
-  { kind: 'outsider-visit', label: 'Outsider Visit', weight: 18, severity: 'minor', durationMs: 52_000 },
-  { kind: 'kittypet-join', label: 'Kittypet Arrival', weight: 7, severity: 'minor', durationMs: 8_000 },
+  { kind: 'infected-wound-fever', label: 'Rat-bite Fever', weight: 8, severity: 'moderate', durationMs: 54_000 },
+  { kind: 'fox-raid', label: 'Fox in the Gorge', weight: 9, severity: 'moderate', durationMs: 24_000 },
+  { kind: 'badger-raid', label: 'Badger on the Trail', weight: 3, severity: 'severe', durationMs: 30_000 },
+  { kind: 'dog-raid', label: 'Twolegplace Dog', weight: 6, severity: 'severe', durationMs: 27_000 },
+  // Rats are this Clan's oldest enemy, so they come a little more often than foxes do.
+  { kind: 'rat-attack', label: 'Rat Pack', weight: 10, severity: 'severe', durationMs: 26_000 },
+  { kind: 'outsider-visit', label: 'Loner at the Border', weight: 16, severity: 'minor', durationMs: 52_000 },
+  { kind: 'kittypet-join', label: 'Kittypet at the Fence', weight: 14, severity: 'minor', durationMs: 8_000 },
 ]
+
+// Event labels read badly mid-sentence ("driven off fox in the gorge"), so raids get a plain noun.
+const RAIDER_NOUNS: Readonly<Record<string, string>> = {
+  'Fox in the Gorge': 'the fox',
+  'Badger on the Trail': 'the badger',
+  'Twolegplace Dog': 'the dog',
+  'Rat Pack': 'the rats',
+}
+const raiderNoun = (eventLabel: string): string => RAIDER_NOUNS[eventLabel] ?? eventLabel.toLowerCase()
 
 export const skyClanContent: ClanContentProvider = {
   clanId: 'sky',
   clanName: 'SkyClan',
   prey: {
-    supportedKinds: ['bird', 'mouse'],
+    supportedKinds: ['bird', 'squirrel', 'mouse', 'rat'],
     describePrey: (prey) => {
       switch (prey.kind) {
         case 'bird':
-          return 'A quick ground bird that survives on sharp watchfulness and abrupt bursts away from the ledges.'
+          return 'A bird that feeds in the cliff-top trees and roosts on the high ledges. SkyClan takes birds the way no other Clan can: straight up, off powerful hind legs, before the wings have opened.'
+        case 'squirrel':
+          return 'A squirrel working the branches above the gorge. It expects to be safe once it is off the ground, which is its mistake.'
         case 'mouse':
-          return 'A stone-country mouse that trusts crevices, shelf edges, and split-second darts for safety.'
+          return 'A mouse nosing through leaf litter on the rim. Simple prey, and the first thing every apprentice and daylight warrior learns to catch.'
+        case 'rat':
+          return 'A rat from the Twolegplace barn and rubbish heap. It is prey, but it fights back, and every cat here knows what rats once did to the Clan in this gorge.'
         default:
-          return `${prey.label} is prey SkyClan can track along ledges and pine-shadowed shelves.`
+          return `${prey.label} is prey SkyClan can hunt in the woods above the gorge.`
       }
     },
     behaviorByKind: {
       bird: { idleSpeed: 1.12, fleeSpeed: 3.45, alertRadius: 5.7, idleRadius: 0.56, maxRadius: 4, zigZag: 0.48 },
+      squirrel: { idleSpeed: 1.0, fleeSpeed: 3.3, alertRadius: 5.3, idleRadius: 0.6, maxRadius: 3.8, zigZag: 0.5 },
       mouse: { idleSpeed: 0.86, fleeSpeed: 3.05, alertRadius: 5, idleRadius: 0.52, maxRadius: 3.3, zigZag: 0.42 },
+      rat: { idleSpeed: 0.92, fleeSpeed: 2.9, alertRadius: 4.6, idleRadius: 0.6, maxRadius: 3.6, zigZag: 0.3 },
     },
     actions: [
       {
         id: 'sky-hunt-bird',
         preyKind: 'bird',
-        label: 'Spring Bird',
+        label: 'Leap for Bird',
         huntType: 'land',
         durationMs: 4100,
         cooldownMs: 9000,
-        summary: 'sets up beneath a ledge and explodes upward after a bird',
-        reason: (cat) => `${cat.name} wants to time a clean leap for a bird.`,
+        summary: 'creeps under the branch, bunches their hind legs, and leaps straight up for a bird',
+        reason: (cat) => `${cat.name} has spotted a bird low enough to reach with a good jump.`,
         fatigueLimit: 84,
         hungerWeight: 0.58,
         hunterBiasWeight: 0.28,
-        scoreBonus: 8,
+        scoreBonus: 9,
         traitWeights: [{ trait: 'playfulness', weight: 0.08 }],
+      },
+      {
+        id: 'sky-hunt-squirrel',
+        preyKind: 'squirrel',
+        label: 'Tree-hunt Squirrel',
+        huntType: 'land',
+        durationMs: 4300,
+        cooldownMs: 9200,
+        summary: 'follows a squirrel up into the branches and jumps the gap after it',
+        reason: (cat) => `${cat.name} fancies their chances against a squirrel in the trees.`,
+        fatigueLimit: 82,
+        hungerWeight: 0.57,
+        hunterBiasWeight: 0.28,
+        scoreBonus: 5,
+        traitWeights: [{ trait: 'boldness', weight: 0.06 }],
       },
       {
         id: 'sky-hunt-mouse',
@@ -72,13 +110,28 @@ export const skyClanContent: ClanContentProvider = {
         huntType: 'land',
         durationMs: 3800,
         cooldownMs: 8600,
-        summary: 'threads along stone shelves after a mouse',
-        reason: (cat) => `${cat.name} wants to catch a mouse before it vanishes into stone cracks.`,
+        summary: 'stalks a mouse through the leaf litter on the rim',
+        reason: (cat) => `${cat.name} can hear a mouse scrabbling under the leaves.`,
         fatigueLimit: 86,
-        hungerWeight: 0.56,
+        hungerWeight: 0.57,
         hunterBiasWeight: 0.28,
-        scoreBonus: 6,
+        scoreBonus: 7,
         traitWeights: [{ trait: 'patience', weight: 0.08 }],
+      },
+      {
+        id: 'sky-hunt-rat',
+        preyKind: 'rat',
+        label: 'Fight Rat',
+        huntType: 'land',
+        durationMs: 4300,
+        cooldownMs: 11000,
+        summary: 'corners a rat by the old barn and goes for the back of its neck',
+        reason: (cat) => `${cat.name} would like there to be one rat fewer near the border.`,
+        fatigueLimit: 74,
+        hungerWeight: 0.57,
+        hunterBiasWeight: 0.28,
+        scoreBonus: 5,
+        traitWeights: [{ trait: 'aggression', weight: 0.08 }],
       },
     ],
     landHuntProfiles: {
@@ -99,13 +152,38 @@ export const skyClanContent: ClanContentProvider = {
         respawnMs: 31_000,
         successHungryDelta: { hunger: -92, fatigue: 10, boredom: -10, stress: -3 },
         successCarryDelta: { fatigue: 9, boredom: -10, stress: -1 },
-        successThought: 'catches the bird before it can burst clear of the ledge.',
-        chaseSuccessThought: 'keeps the bird low and finally drags it down.',
-        startledThought: 'shows too soon and sends the bird beating away in a burst.',
-        missedThought: 'misses the bird on the first leap and scrambles after it.',
-        giveUpThought: 'lets the bird keep the height and distance it earned.',
+        successThought: 'leaps and plucks the bird out of the air a tail-length above the ground.',
+        chaseSuccessThought: 'jumps a second time and knocks the bird down before it can gain height.',
+        startledThought: 'rustles a leaf and the bird is gone into the canopy.',
+        missedThought: 'mistimes the jump, lands empty-pawed, and springs again.',
+        giveUpThought: 'watches the bird climb out of even a SkyClan cat\'s reach.',
         successSkillGain: 1.6,
         failureSkillGain: 0.66,
+      },
+      'sky-hunt-squirrel': {
+        preyKind: 'squirrel',
+        stalkDistance: 2.1,
+        coilDistance: 6.4,
+        coilDurationMs: 380,
+        pounceDurationMs: 520,
+        chaseCatchIntervalMs: 720,
+        chaseCatchDistance: 1.05,
+        approachSpeedScale: 0.97,
+        stalkSpeedScale: 0.5,
+        pounceSpeedScale: 1.95,
+        chaseSpeedScale: 1.42,
+        startleSpookDistance: 2.8,
+        missSpookDistance: 1.8,
+        respawnMs: 30_000,
+        successHungryDelta: { hunger: -92, fatigue: 10, boredom: -11, stress: -3 },
+        successCarryDelta: { fatigue: 9, boredom: -11, stress: -1 },
+        successThought: 'jumps from one branch to the next and lands on the squirrel.',
+        chaseSuccessThought: 'runs the squirrel out along a thin branch and catches it at the end.',
+        startledThought: 'is spotted from above and the squirrel bolts higher, scolding.',
+        missedThought: 'lands on the branch a moment after the squirrel left it and gives chase.',
+        giveUpThought: 'lets the squirrel go once it reaches twigs too thin to hold a cat.',
+        successSkillGain: 1.58,
+        failureSkillGain: 0.64,
       },
       'sky-hunt-mouse': {
         preyKind: 'mouse',
@@ -124,52 +202,79 @@ export const skyClanContent: ClanContentProvider = {
         respawnMs: 29_000,
         successHungryDelta: { hunger: -92, fatigue: 8, boredom: -10, stress: -3 },
         successCarryDelta: { fatigue: 8, boredom: -10, stress: -1 },
-        successThought: 'pins the mouse cleanly along the stone shelf.',
-        chaseSuccessThought: 'cuts the mouse off at a crevice and finally pins it.',
-        startledThought: 'shows too early and sends the mouse streaking into the cracks.',
+        successThought: 'drops onto the mouse and finishes it with one bite.',
+        chaseSuccessThought: 'heads the mouse off before it reaches the roots and pins it.',
+        startledThought: 'treads on a dry leaf and the mouse streaks for cover.',
         missedThought: 'misses the mouse by a whisker and lunges after it.',
-        giveUpThought: 'lets the mouse vanish into a safer crevice.',
+        giveUpThought: 'loses the mouse down a hole under the roots.',
         successSkillGain: 1.52,
         failureSkillGain: 0.62,
+      },
+      'sky-hunt-rat': {
+        preyKind: 'rat',
+        stalkDistance: 2.1,
+        coilDistance: 6.2,
+        coilDurationMs: 420,
+        pounceDurationMs: 520,
+        chaseCatchIntervalMs: 760,
+        chaseCatchDistance: 1.05,
+        approachSpeedScale: 0.96,
+        stalkSpeedScale: 0.5,
+        pounceSpeedScale: 1.92,
+        chaseSpeedScale: 1.34,
+        startleSpookDistance: 2.5,
+        missSpookDistance: 1.6,
+        respawnMs: 46_000,
+        successHungryDelta: { hunger: -94, fatigue: 13, boredom: -13, stress: 2 },
+        successCarryDelta: { fatigue: 12, boredom: -13, stress: 2 },
+        successThought: 'gets a grip behind the rat\u2019s ears and does not let go until it is still.',
+        chaseSuccessThought: 'cuts the rat off from the barn and kills it in the open.',
+        startledThought: 'is seen first, and the rat is under the boards in a blink.',
+        missedThought: 'jerks back from a snap of yellow teeth and goes in again.',
+        giveUpThought: 'backs off. Nobody follows a rat into the dark under that barn.',
+        successSkillGain: 1.7,
+        failureSkillGain: 0.7,
       },
     },
   },
   actionText: {
-    patrolRouteLabels: ['high ledge', 'pine shelf', 'rim turn', 'camp return'],
-    watchCampSummary: 'sits quietly and watches Clanmates and the ledge approaches',
-    paceSummary: 'paces a short line along stone shelves and pine shadow',
-    selfGroomSummary: 'smooths stone-dust from their fur and settles restless thoughts',
-    drinkWaterSummary: 'drinks from the spring basin in quick clear laps',
-    drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the spring basin.`,
-    fishFromBankSummary: 'waits by the spring basin and watches the water without straying far',
-    fishFromBankReason: (cat) => `${cat.name} wants a quieter stop near water before climbing again.`,
-    relaxLabel: 'Settle Here',
-    relaxSummary: (targetLabel) => `settles near ${targetLabel ?? 'the warm shelf'} and lets the height quiet their thoughts`,
-    relaxReason: (cat) => `${cat.name} wants stillness, height, and room to think.`,
-    refreshHomeNestSummary: 'pulls together moss and grass for a home nest',
-    refreshHomeNestReason: (cat) => `${cat.name} wants their nest dry and secure against stone and wind.`,
-    gatherMossSummary: 'works moss and grass loose for nests and medicine',
-    gatherMossReason: (cat) => `${cat.name} wants to keep SkyClan bedding ready in the driest places.`,
+    patrolRouteLabels: ['cliff-top trail', 'Twolegplace side', 'scrubland border', 'gorge trail home'],
+    watchCampSummary: 'sits on a ledge and watches the camp and the cliff trails',
+    paceSummary: 'paces a short line across the sand below the dens',
+    selfGroomSummary: 'licks the sandstone dust out of their fur',
+    drinkWaterSummary: 'crouches at the edge of the river and laps the cold water',
+    drinkWaterReason: (cat) => `${cat.name} is thirsty and heads down to the river.`,
+    // SkyClan does not fish; the simulation only offers this action to fishing Clans.
+    fishFromBankSummary: 'sits on the bank and watches the water slide past',
+    fishFromBankReason: (cat) => `${cat.name} wants a quiet moment beside the river.`,
+    relaxLabel: 'Rest Here',
+    relaxSummary: (targetLabel) => `settles by ${targetLabel ?? 'the warm rocks'} and lets the sound of the gorge wash over them`,
+    relaxReason: (cat) => `${cat.name} wants somewhere quiet with a view of the sky.`,
+    refreshHomeNestSummary: 'carries fresh moss and feathers up to their den',
+    refreshHomeNestReason: (cat) => `${cat.name} wants a dry, soft nest on the cave floor.`,
+    gatherMossSummary: 'peels moss off the damp rocks near the spring',
+    gatherMossReason: (cat) => `${cat.name} wants the dens stocked with clean bedding.`,
     gatherHerbReason: (cat, herbLabel) =>
-      herbLabel ? `${cat.name} heads out to gather ${herbLabel} from the shelves and crevices before it is stripped away.` : `${cat.name} checks the herb patch.`,
-    gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for Echosong's stores.`,
-    missedHerbGatherThought: (cat, herbLabel) => `${cat.name} reaches the ${herbLabel} patch too late to gather anything useful.`,
-    patchRegrowingThought: (cat, herbLabel) => `${cat.name} finds the ${herbLabel} patch still growing back.`,
-    practicePounceSummary: 'tests leaps, balance, and sharp landings in the hollow',
-    sunOnStoneSummary: 'stretches across the warm shelf and watches the gorge below',
-    sunOnStoneReason: (cat) => `${cat.name} wants warmth, stillness, and a clear view along the ledges.`,
-    scentMarkLabel: 'Scent-mark Ledge',
-    scentMarkSummary: 'refreshes SkyClan scent along the ledge approach',
-    scentMarkReason: (cat) => `${cat.name} wants to reaffirm SkyClan ground.`,
+      herbLabel ? `${cat.name} goes to collect ${herbLabel} so Echosong’s stores do not run short.` : `${cat.name} checks on the herb patch.`,
+    gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for the medicine den.`,
+    missedHerbGatherThought: (cat, herbLabel) => `${cat.name} finds the ${herbLabel} already picked over.`,
+    patchRegrowingThought: (cat, herbLabel) => `${cat.name} leaves the ${herbLabel} alone to grow back.`,
+    practicePounceSummary: 'practises the high leap and a clean landing on the training strip',
+    sunOnStoneSummary: 'stretches out on the sun-warmed rock',
+    sunOnStoneReason: (cat) => `${cat.name} wants to soak up some warmth off the stone.`,
+    scentMarkLabel: 'Renew Scent Marker',
+    scentMarkSummary: 'renews the SkyClan scent marker',
+    scentMarkReason: (cat) => `${cat.name} wants the border to smell freshly of SkyClan.`,
   },
   herbs: {
     initialStores: createHerbInventory({
       comfrey: 2,
       coltsfoot: 2,
-      marigold: 2,
-      dock: 1,
-      'burdock-root': 1,
-      cobweb: 2,
+      marigold: 3,
+      dock: 2,
+      'burdock-root': 3,
+      cobweb: 3,
+      catmint: 1,
     }),
   },
   events: {
@@ -190,84 +295,91 @@ export const skyClanContent: ClanContentProvider = {
           return {
             tone: 'warning',
             kind: 'weather',
-            title: 'Storm rain lashes the ledges',
-            message: 'Rain hammers the gorge camp. Cats caught outside will grow stressed and chilled until the storm passes.',
+            title: 'A storm breaks over the gorge',
+            message: 'Rain sheets down the cliffs and the river starts to rise. This gorge can flood. Cats caught away from the caves will be soaked, cold and on edge until it passes.',
           }
         case 'whitecough-outbreak':
           return {
             tone: 'warning',
             kind: 'illness',
             title: 'Whitecough spreads through camp',
-            message: 'A rough cough passes through the nests, and Echosong pushes SkyClan toward rest before it deepens.',
+            message: 'Coughing echoes from one cave to the next. Echosong wants the sick cats resting before it turns into something worse.',
           }
         case 'greencough-wave':
           return {
             tone: 'critical',
             kind: 'illness',
             title: 'Greencough tightens its grip',
-            message: 'The camp fills with harsher coughing as weaker cases threaten to turn deadly without swift treatment.',
+            message: 'The coughing in the caves has turned thick and wet. Without catmint from the old Twoleg garden, the weakest cats may not last.',
           }
         case 'infected-wound-fever':
           return {
             tone: 'warning',
             kind: 'illness',
-            title: 'Old wounds turn fever-hot',
-            message: 'Untreated scratches and bad landings begin to burn, and Echosong has to stretch every herb bundle further.',
+            title: 'Bites turn fever-hot',
+            message: 'Old rat bites and neglected scratches have gone bad. Echosong needs burdock root and marigold, and enough of both.',
           }
         case 'badger-raid':
           return {
             tone: 'critical',
             kind: 'predator',
-            title: 'A badger crashes into camp',
-            message: 'SkyClan surges together to defend the ledges. Cats may be badly injured in the fight.',
+            title: 'A badger comes down the gorge trail',
+            message: 'A badger has blundered down into the camp. SkyClan must turn it before it reaches the nursery cave, and some cats will be hurt doing it.',
           }
         case 'dog-raid':
           return {
             tone: 'critical',
             kind: 'predator',
-            title: 'A dog bursts into camp',
-            message: 'The whole camp rallies against the intruder. This fight can badly injure or kill cats.',
+            title: 'A dog gets loose from Twolegplace',
+            message: 'A dog has slipped its Twolegs and found the way down into the gorge. Every warrior is needed, and this is a fight that can cripple or kill.',
+          }
+        case 'rat-attack':
+          return {
+            tone: 'critical',
+            kind: 'predator',
+            title: 'Rats swarm into the gorge',
+            message: 'A pack of rats has come over from the Twolegplace barn and is pouring down on the camp. Rats finished a Clan here once. SkyClan must fight close together, and see to every bite afterwards.',
           }
         case 'fox-raid':
           return {
             tone: 'warning',
             kind: 'predator',
-            title: 'A fox slips into camp',
-            message: 'SkyClan rushes to drive it back before it reaches the nests.',
+            title: 'A fox prowls into the gorge',
+            message: 'A fox has come sniffing up the gorge floor toward the fresh-kill pile. SkyClan moves to drive it off.',
           }
         case 'outsider-visit':
           return {
             tone: 'story',
             kind: 'visitor',
-            title: `${visitor?.name ?? 'An outsider'} waits on the ledge`,
-            message: 'An unfamiliar cat lingers near the narrow ledge approach, studying the height and the cats who already belong there.',
+            title: `${visitor?.name ?? 'A loner'} waits at the border`,
+            message: 'A strange cat is sitting just outside the scent markers on the cliff top, looking down into the gorge as if making up their mind.',
           }
         case 'kittypet-join':
           return {
             tone: 'warning',
             kind: 'joining',
-            title: `${visitor?.name ?? 'A kittypet'} strays near camp`,
-            message: 'A housecat hovers near the gorge approach, unsettled by the height and the rough footing underpaw.',
+            title: `${visitor?.name ?? 'A kittypet'} follows the daylight warriors`,
+            message: 'A kittypet has trailed the daylight warriors up from the Twoleg fence and is peering over the edge of the gorge, curious and a little alarmed.',
           }
       }
     },
     createResolutionAlert: (event, resolvedVisitor, admissionRecord) => {
       switch (event.kind) {
         case 'thunderstorm':
-          return { tone: 'story', kind: 'weather', title: 'The storm moves on', message: 'The rain eases off the ledges, and SkyClan can breathe easier again.' }
+          return { tone: 'story', kind: 'weather', title: 'The storm passes', message: 'The rain thins to a drip off the cliffs and the river settles back between its banks.' }
         case 'whitecough-outbreak':
-          return { tone: 'story', kind: 'illness', title: 'The coughing finally eases', message: 'Whitecough loosens its hold as the nests dry out and treatment starts to work.' }
+          return { tone: 'story', kind: 'illness', title: 'The coughing finally eases', message: 'Rest and dry bedding have done their work, and the caves are quiet at night again.' }
         case 'greencough-wave':
-          return { tone: 'story', kind: 'illness', title: 'The greencough crisis breaks', message: 'The sharpest edge of the sickness passes, leaving SkyClan tired but steady again.' }
+          return { tone: 'story', kind: 'illness', title: 'The greencough crisis breaks', message: 'The worst of the sickness is over. SkyClan is worn thin, but every cave still has cats in it.' }
         case 'infected-wound-fever':
-          return { tone: 'story', kind: 'illness', title: 'The fever leaves the wounds', message: 'Clean dressings and careful rest finally draw the heat out of the camp\'s worst injuries.' }
+          return { tone: 'story', kind: 'illness', title: 'The fever leaves the wounds', message: 'The poultices have drawn the poison out, and the bitten cats are back on their paws.' }
         case 'outsider-visit': {
           const visitor = resolvedVisitor?.name ?? 'The outsider'
           if (event.joinDecision === 'accept') {
             const newName = admissionRecord?.newName ?? resolvedVisitor?.name ?? 'their new Clanmate'
             const opening = event.joinDecisionAutoResolved
-              ? `After the camp hesitates too long, SkyClan finally chooses for the outsider and gives them the name ${newName}.`
-              : `SkyClan accepts the outsider and gives them the name ${newName}.`
+              ? `Nobody speaks against it, so the loner stays, and is given the name ${newName}.`
+              : `SkyClan makes room for the loner, who takes the name ${newName}.`
             return {
               tone: 'story',
               kind: 'joining',
@@ -282,16 +394,16 @@ export const skyClanContent: ClanContentProvider = {
               kind: 'joining',
               title: `${visitor} is turned away`,
               message: event.joinDecisionAutoResolved
-                ? 'When no one answers in time, the outsider is denied a place and slips back beyond the gorge paths.'
-                : 'SkyClan denies the outsider\'s request, and they retreat back into the gorge.',
+                ? 'No cat comes up to speak with the loner, and after a long wait they turn and leave.'
+                : 'SkyClan turns the loner away, and they head back out across the scrubland.',
             }
           }
 
           return {
             tone: 'story',
             kind: 'visitor',
-            title: `${visitor} leaves the camp edge`,
-            message: 'The unfamiliar scent fades back along the ledges after a wary visit.',
+            title: `${visitor} moves on`,
+            message: 'The stranger\'s scent fades from the cliff top by the next patrol.',
           }
         }
         case 'kittypet-join': {
@@ -299,8 +411,8 @@ export const skyClanContent: ClanContentProvider = {
           if (event.joinDecision === 'accept') {
             const newName = admissionRecord?.newName ?? resolvedVisitor?.name ?? 'their new Clanmate'
             const opening = event.joinDecisionAutoResolved
-              ? `After the camp hesitates too long, SkyClan finally chooses for the kittypet and gives them the name ${newName}.`
-              : `SkyClan accepts the kittypet and gives them the name ${newName}.`
+              ? `With no cat objecting, the kittypet is allowed to stay and train, and is given the name ${newName}.`
+              : `SkyClan takes the kittypet on, and Leafstar gives them the name ${newName}.`
             return {
               tone: 'story',
               kind: 'joining',
@@ -315,8 +427,8 @@ export const skyClanContent: ClanContentProvider = {
               kind: 'joining',
               title: `${kittypet} is sent away`,
               message: event.joinDecisionAutoResolved
-                ? 'When the camp waits too long to answer, the kittypet turns away without a place among SkyClan.'
-                : 'SkyClan denies the kittypet\'s request, and the housecat picks its way back down the path.',
+                ? 'Nobody answers the kittypet, who eventually trots back toward the Twoleg fence.'
+                : 'SkyClan sends the kittypet home to their Twolegs.',
             }
           }
 
@@ -324,7 +436,7 @@ export const skyClanContent: ClanContentProvider = {
             tone: 'story',
             kind: 'joining',
             title: `${kittypet} remains with SkyClan`,
-            message: 'The newcomer stays in camp and begins learning the balance and grit of ledge life.',
+            message: 'The newcomer stays on and starts learning the cliff trails.',
           }
         }
         default:
@@ -335,13 +447,13 @@ export const skyClanContent: ClanContentProvider = {
       tone: 'warning',
       kind: 'succession',
       title: `${newLeaderName} must take leadership`,
-      message: `${previousLeaderName}'s death leaves SkyClan without its leading voice, and ${newLeaderName} must hold the ledges steady through the loss.`,
+      message: `${previousLeaderName} is dead. ${newLeaderName} must hold SkyClan together and climb to Skyrock to ask StarClan for nine lives.`,
     }),
     createDeputySuccessionQueuedAlert: (newDeputyName, leaderName) => ({
       tone: 'story',
       kind: 'succession',
       title: `${newDeputyName} is chosen as deputy`,
-      message: `${leaderName} marks ${newDeputyName} as the cat who will keep SkyClan's patrols and camp duties steady on the ledges.`,
+      message: `${leaderName} has settled on ${newDeputyName} to organise the patrols and the training.`,
     }),
     createAuthorityVacancyAlert: (role) => {
       if (role === 'leader') {
@@ -349,7 +461,7 @@ export const skyClanContent: ClanContentProvider = {
           tone: 'critical',
           kind: 'succession',
           title: 'SkyClan has no leader',
-          message: 'SkyClan is leaderless on the ledges, and the camp needs a steady voice before grief loosens its footing.',
+          message: 'No cat stands on the Rockpile. A Clan this young has never been without a leader, and it needs one soon.',
         }
       }
 
@@ -358,7 +470,7 @@ export const skyClanContent: ClanContentProvider = {
           tone: 'critical',
           kind: 'succession',
           title: 'SkyClan has no deputy',
-          message: 'SkyClan stands without a deputy to keep patrols, hunting, and the narrow camp approaches in order.',
+          message: 'There is no deputy to send out the patrols or run the training strip.',
         }
       }
 
@@ -366,46 +478,46 @@ export const skyClanContent: ClanContentProvider = {
         tone: 'warning',
         kind: 'succession',
         title: 'SkyClan has no medicine cat',
-        message: 'SkyClan has lost the cat who keeps herbs and treatment in order. Illness and injuries will press harder until another cat takes up that work.',
+        message: 'The medicine cave is empty. Until another cat learns the herbs, every bite and cough will be harder to survive.',
       }
     },
     createLeaderSuccessionCeremonyAlert: (newLeaderName) => ({
       tone: 'story',
       kind: 'succession',
       title: `${newLeaderName} rises to leadership`,
-      message: `${newLeaderName} now stands as leader of SkyClan, carrying the Clan through grief without letting it lose the ledges.`,
+      message: `${newLeaderName} climbs the Rockpile as leader of SkyClan, and the gorge rings with the new name.`,
     }),
     createDeputySuccessionCeremonyAlert: (newDeputyName, leaderName) => ({
       tone: 'story',
       kind: 'succession',
       title: `${newDeputyName} becomes deputy`,
-      message: `${leaderName} names ${newDeputyName} deputy of SkyClan and places camp duty in their paws.`,
+      message: `From the Rockpile, ${leaderName} names ${newDeputyName} deputy of SkyClan.`,
     }),
     createHerbLowAlert: (herbCount) => ({
       tone: 'warning',
       kind: 'survival',
       title: "SkyClan's herb stores are running low",
-      message: `SkyClan is down to ${herbCount} herb bundle${herbCount === 1 ? '' : 's'}. The medicine den will have little slack if more cats fall ill.`,
+      message: `SkyClan is down to ${herbCount} herb bundle${herbCount === 1 ? '' : 's'}. Echosong\'s herb cracks are nearly bare, and the rim patches need visiting.`,
     }),
     createMossLowAlert: (mossCount) => ({
       tone: 'warning',
       kind: 'survival',
       title: "SkyClan's moss bedding is running thin",
-      message: `SkyClan has only ${mossCount} moss bundle${mossCount === 1 ? '' : 's'} left for nests and treatment bedding.`,
+      message: `There ${mossCount === 1 ? 'is' : 'are'} only ${mossCount} bundle${mossCount === 1 ? '' : 's'} of moss left for the caves. Stone floors are cold without it.`,
     }),
-    predatorRaidInjuryThought: (catName, eventLabel) => `${catName} is hurt after helping drive off ${eventLabel.toLowerCase()}.`,
-    predatorRaidDefenseThought: (catName, eventLabel) => `${catName} helped drive off ${eventLabel.toLowerCase()} from camp.`,
-    predatorRaidDeathThought: (catName, eventLabel) => `${catName} falls defending SkyClan from ${eventLabel.toLowerCase()}.`,
-    predatorRaidResolutionTitle: (eventLabel) => `${eventLabel} driven off`,
+    predatorRaidInjuryThought: (catName, eventLabel) => `${catName} is hurt after helping drive off ${raiderNoun(eventLabel)}.`,
+    predatorRaidDefenseThought: (catName, eventLabel) => `${catName} helped drive ${raiderNoun(eventLabel)} out of camp.`,
+    predatorRaidDeathThought: (catName, eventLabel) => `${catName} falls defending SkyClan from ${raiderNoun(eventLabel)}.`,
+    predatorRaidResolutionTitle: (eventLabel) => `SkyClan drives off ${raiderNoun(eventLabel)}`,
     predatorRaidResolutionMessage: (fallenCount, injuredCount) =>
       fallenCount > 0
         ? `${fallenCount} cat${fallenCount === 1 ? '' : 's'} died defending camp. ${injuredCount} more were hurt.`
         : injuredCount > 0
-          ? `SkyClan drove the intruder away, but ${injuredCount} cat${injuredCount === 1 ? ' was' : 's were'} hurt.`
-          : 'SkyClan drove the intruder back before any cat was seriously hurt.',
-    starvationDeathThought: (catName) => `${catName} weakens from starvation and is mourned by SkyClan.`,
-    dehydrationDeathThought: (catName) => `${catName} succumbs to thirst and is mourned by SkyClan.`,
-    drownedDeathThought: (catName) => `${catName} slips beneath water and is mourned by SkyClan.`,
+          ? `SkyClan won the fight, but ${injuredCount} cat${injuredCount === 1 ? ' was' : 's were'} hurt.`
+          : 'SkyClan won the fight before any cat was seriously hurt.',
+    starvationDeathThought: (catName) => `${catName} starves, and SkyClan mourns.`,
+    dehydrationDeathThought: (catName) => `${catName} dies of thirst, and SkyClan mourns.`,
+    drownedDeathThought: (catName) => `${catName} is taken by the river, and SkyClan mourns.`,
   },
   narrative: {
     createNewcomerCeremonyLine: (speaker, origin, newName) => {
@@ -415,33 +527,36 @@ export const skyClanContent: ClanContentProvider = {
 
       if (speaker.id === 'sharpclaw') {
         return origin === 'kittypet'
-          ? `Sharpclaw's gaze stays hard. "${newName}," he says. "Learn the ledges quickly, or the gorge will teach you harder lessons."`
-          : `Sharpclaw studies the newcomer from paw to whisker. "${newName}," he says. "If you stay, earn your place on these ledges."`
+          ? `Sharpclaw looks the kittypet up and down. "${newName}," he says. "Be at the training strip by sunrise. Every sunrise."`
+          : `Sharpclaw gives a curt nod. "${newName}. You can start by showing me how you hunt."`
       }
 
       return origin === 'kittypet'
-        ? `Leafstar's voice carries warmly through camp. "${newName}," she says. "Let SkyClan teach you how to stand where the ground itself asks courage of you."`
-        : `Leafstar lifts her head toward the gorge light. "${newName}," she says. "Stand with SkyClan now, and let these ledges know your scent belongs here."`
+        ? `Leafstar speaks from the Rockpile. "From today you are ${newName}. Come to us by day, go home at dusk if you must, and be a warrior of SkyClan while you are here."`
+        : `Leafstar speaks from the Rockpile. "From today you are ${newName}. This Clan was built by cats who came from somewhere else, and now you are one of them."`
     },
     formatNewcomerRelationshipWelcome: (speakerLabel, formerName, newName, clanmateName) =>
-      `${speakerLabel} welcomed ${formerName} as ${newName}, and ${clanmateName} stood witness along the ledge.`,
+      `${speakerLabel} named ${formerName} as ${newName}, and ${clanmateName} was below the Rockpile to hear it.`,
     formatNewcomerRelationshipWitness: (clanmateName, formerName, newName) =>
-      `${clanmateName} saw ${formerName} receive the name ${newName} and stay with SkyClan.`,
+      `${clanmateName} called out the new name when ${formerName} became ${newName}.`,
     describeAdmittedNewcomer: (cat, oldName, newName) => ({
-      ageLabel: cat.ageLabel.includes('young') ? 'young SkyClan warrior' : 'SkyClan warrior',
-      appearanceSummary: `${newName} is a ${cat.appearance.furColor} SkyClan warrior with ${cat.appearance.markings}.`,
+      ageLabel: cat.origin === 'kittypet' ? 'daylight warrior' : cat.ageLabel.includes('young') ? 'young SkyClan warrior' : 'SkyClan warrior',
+      appearanceSummary:
+        cat.origin === 'kittypet'
+          ? `${newName} is a ${cat.appearance.furColor} daylight warrior with ${cat.appearance.markings}.`
+          : `${newName} is a ${cat.appearance.furColor} SkyClan warrior with ${cat.appearance.markings}.`,
       story:
         cat.origin === 'kittypet'
-          ? `${newName} was welcomed into SkyClan after first arriving as ${oldName}, and now has to prove that soft-pawed curiosity can harden into true ledge skill.`
-          : `${newName} was welcomed into SkyClan after first arriving as ${oldName}, and is learning what it means to belong to a Clan rebuilt through grit and adaptability.`,
+          ? `${newName} came to the gorge as the kittypet ${oldName} and now trains with SkyClan as a daylight warrior, with a Twoleg nest still waiting at dusk and a deputy who is not impressed by that.`
+          : `${newName} came to the gorge as the loner ${oldName} and was taken in by a Clan that has always been made of cats from elsewhere.`,
       backstoryAddition:
         cat.origin === 'kittypet'
-          ? `When SkyClan accepted ${oldName}, they gave them the warrior name ${newName}, trading a house-name for a chance to learn, climb, and belong.`
-          : `When SkyClan accepted ${oldName}, they gave them the warrior name ${newName}, marking the moment a drifting outsider was asked to stay and help hold the Clan together.`,
+          ? `Leafstar gave ${oldName} the name ${newName} from the Rockpile. Like the other daylight warriors, they keep one paw in Twolegplace and have to earn trust the slow way.`
+          : `Leafstar gave ${oldName} the name ${newName} from the Rockpile, and a cat who had always hunted alone found a place on the patrols.`,
       recentThought:
         cat.origin === 'kittypet'
-          ? `${newName} is trying to live up to the name SkyClan has trusted them with.`
-          : `${newName} is still startled that SkyClan has given them both shelter and a true Clan name.`,
+          ? `${newName} is working out how to be a warrior by day and a kittypet by night.`
+          : `${newName} is getting used to sharing prey instead of guarding it.`,
     }),
     createNewbornAppearanceSummary: (primaryFurColor, secondaryMarkings) => `An unnamed SkyClan kit with ${primaryFurColor} fur and hints of ${secondaryMarkings}.`,
     createNewbornStory: (motherName, fatherName) => `A newborn SkyClan kit born to ${motherName}${fatherName ? ` and ${fatherName}` : ''}.`,
@@ -457,7 +572,7 @@ export const skyClanContent: ClanContentProvider = {
 
       if (role === 'apprentice') {
         return {
-          story: `${kitName} is a SkyClan apprentice learning ledge and gorge ways after being born${relationLine}.`,
+          story: `${kitName} is a SkyClan apprentice, gorge-born${relationLine}, learning the cliff trails and the high leap.`,
           backstory: `${kitName} was born in SkyClan and later received their apprentice name in a clan ceremony.`,
           ageLabel: moonAge < 8 ? 'young apprentice' : 'apprentice',
         }
@@ -478,26 +593,28 @@ export const skyClanContent: ClanContentProvider = {
     createWarriorCeremonyMessage: (leaderName, catName) => `${leaderName} names ${catName} a SkyClan warrior after their apprentice moons are complete.`,
     createLeaderSuccessionQueuedThought: (catName, previousLeaderName) => `${previousLeaderName}'s death has turned SkyClan's leadership toward ${catName}.`,
     createDeputySuccessionQueuedThought: (catName, leaderName) => `${leaderName} will soon place SkyClan's deputy duties in ${catName}'s paws.`,
-    createLeaderSuccessionCeremonyThought: (catName) => `${catName} now carries SkyClan's leadership with the ledges watching.`,
+    createLeaderSuccessionCeremonyThought: (catName) => `${catName} stands on the Rockpile as SkyClan's leader for the first time.`,
     createDeputySuccessionCeremonyThought: (catName, leaderName) => `${leaderName} has placed SkyClan's patrols and camp duties in ${catName}'s paws.`,
-    createSettledInThought: (catName) => `${catName} has begun to feel like a true SkyClan cat instead of a newcomer merely trying to hold on.`,
+    createSettledInThought: (catName) => `${catName} has stopped thinking of the gorge as somewhere they are visiting.`,
     createSettledInAlert: (catName) => ({
       tone: 'story',
       kind: 'joining',
       title: `${catName} settles into SkyClan`,
-      message: `${catName} is no longer treated as a stranger on the ledges and is starting to belong for real.`,
+      message: `${catName} knows the cliff trails by heart now, and the Clan has stopped watching to see if they will stay.`,
     }),
   },
   text: {
-    describeFallenMarker: (marker) => `${marker.catName}'s memorial cairn marks where SkyClan remembers a life lost to ${marker.cause.replace('-', ' ')}.`,
+    describeFallenMarker: (marker) => `A small cairn on the rim near Skyrock for ${marker.catName}, lost to ${marker.cause.replace('-', ' ')}. SkyClan buries its dead under open sky.`,
     describePredatorRaid: (event) => {
       switch (event.kind) {
         case 'dog-raid':
-          return 'A hostile dog has broken onto the ledges. SkyClan is holding the narrow approaches and keeping it away from the nursery.'
+          return 'A dog is loose on the gorge floor. The warriors are baiting it away from the nursery cave while the queens keep the kits high on the ledges.'
         case 'badger-raid':
-          return 'A badger is tearing through camp. SkyClan is forcing it back from the den line and ledge approaches before more cats lose footing.'
+          return 'A badger is in the camp. SkyClan is harrying it from the rocks above, darting in and leaping clear before it can turn.'
+        case 'rat-attack':
+          return 'Rats are swarming over the camp. The warriors have backed the kits into the nursery cave and are fighting shoulder to shoulder until the pack breaks.'
         case 'fox-raid':
-          return 'A fox is slipping along the ledges and testing narrow approaches while SkyClan closes the path through camp.'
+          return 'A fox is nosing around the camp. The warriors have it ringed and are pushing it back down the gorge.'
         default:
           return event.label
       }
@@ -507,16 +624,16 @@ export const skyClanContent: ClanContentProvider = {
         return 'is fighting greencough and needs the den close by'
       }
       if (cat.condition.illnessType === 'whitecough') {
-        return 'shows whitecough signs from ledge damp and cold'
+        return 'has caught whitecough from the damp of the caves'
       }
       if (cat.condition.illnessType === 'fever') {
-        return 'has fever-hot wounds that need treatment'
+        return 'has a bite that has gone hot and swollen'
       }
       if (cat.condition.injuryType) {
         return `is slowed by ${cat.condition.injuryType.replace('-', ' ')} and needs careful tending`
       }
       if (cat.condition.exposure >= 44) {
-        return 'is chilled through by height and exposure'
+        return 'is chilled through after too long out on the open rim'
       }
       return 'needs rest and a closer look in the medicine den'
     },
@@ -530,21 +647,21 @@ export const skyClanContent: ClanContentProvider = {
       `${summary.sickCount}/${summary.totalLiving} ailing • ${summary.quarantinedCount} isolated • ${summary.untreatedCount} waiting on care • ${summary.injuredCount} injured`,
     formatCampRiskSummary: (risk, condition) => {
       const seasonLabel = `${risk.season.charAt(0).toUpperCase()}${risk.season.slice(1)}`
-      return `${seasonLabel} ledge chill x${risk.respiratoryRiskMultiplier.toFixed(2)} • Herbs ${condition.herbLow ? 'low' : 'steady'} • Moss ${condition.mossLow ? 'thin' : 'steady'}`
+      return `${seasonLabel} cave damp x${risk.respiratoryRiskMultiplier.toFixed(2)} • Herbs ${condition.herbLow ? 'low' : 'steady'} • Moss ${condition.mossLow ? 'thin' : 'steady'}`
     },
-    formatNoUrgentCareMessage: () => 'No urgent medicine cases are crowding the ledges right now.',
-    thunderstormThought: (catName) => `${catName} flattens their ears as storm rain lashes the ledges.`,
-    landPreyStalkThought: (catName) => `${catName} creeps low along the stone shelf.`,
+    formatNoUrgentCareMessage: () => 'Nobody is waiting outside the medicine cave right now.',
+    thunderstormThought: (catName) => `${catName} flattens their ears as thunder booms between the gorge walls.`,
+    landPreyStalkThought: (catName) => `${catName} creeps forward with their hind legs gathered for the jump.`,
   },
   naming: {
     generatedNarrativeData: {
       outsider: {
-        names: ['Echo', 'Slate', 'Pine', 'Wren', 'Cloud', 'Gorge', 'Stone', 'Petal'],
+        names: ['Flint', 'Scree', 'Larch', 'Pipit', 'Gale', 'Ridge', 'Teasel', 'Ember'],
         ageLabels: ['young adult outsider', 'adult outsider', 'seasoned outsider'],
         arrivalSummaries: [
-          'on the narrow ledge approach, watching every foothold as closely as the cats already living there.',
-          'with stone dust in their coat and the guarded posture of a cat used to losing safe places.',
-          'near the camp edge, wary but stubborn enough to ask whether SkyClan makes room for strays.',
+          'at the top of the gorge trail, eyeing the drop and the cats moving about below.',
+          'thin and travel-worn, having heard there was a Clan here that takes in strays.',
+          'at the scent line, too proud to beg and too tired to keep walking.',
         ],
         backstoryPast: [
           'has spent recent moons surviving around rough ground and thin shelter without ever staying long.',
@@ -562,7 +679,7 @@ export const skyClanContent: ClanContentProvider = {
           'They carry the habits of a drifter: light sleep, quick planning, and guarded hope.',
         ],
         backstoryGoals: [
-          'SkyClan interests them because hard-won belonging sounds steadier than another moon of solitary luck.',
+          'A Clan stitched together out of loners and strays sounds like one that might have room for another.',
           'They are looking for somewhere effort might finally add up to more than another narrow escape.',
           'If this camp can offer structure without crushing them, they are willing to learn how to stay.',
         ],
@@ -571,15 +688,15 @@ export const skyClanContent: ClanContentProvider = {
           'is trying not to look desperate while waiting for an answer.',
           'keeps measuring every path even while imagining what it would feel like to stay.',
         ],
-        tendencies: ['reframes setbacks quickly', 'keeps close watch on footing', 'guards hard-won trust carefully', 'would rather prove worth than ask twice'],
+        tendencies: ['sleeps with one ear up', 'caches a mouse for later out of habit', 'sizes up every tree for an escape route', 'would rather show than explain'],
       },
       kittypet: {
-        names: ['Poppy', 'Milo', 'Clover', 'Pepper', 'Juniper', 'Fig', 'Olive', 'Moth'],
+        names: ['Biscuit', 'Milo', 'Tilly', 'Pepper', 'Jasper', 'Fig', 'Olive', 'Marmalade'],
         ageLabels: ['young adult kittypet', 'adult kittypet', 'soft-pawed kittypet'],
         arrivalSummaries: [
-          'at the gorge approach, startled by how narrow and high everything feels.',
-          'with brushed fur, uncertain paws, and the look of a cat trying to hide how unsteady the ledges make them.',
-          'near camp, curious and off-balance in equal measure.',
+          'at the rim, having followed the daylight warriors from the fence to see where they go all day.',
+          'with a collar, a glossy coat, and a stubborn look that says they are not going home yet.',
+          'part-way down the cliff trail, stuck between going on and going back.',
         ],
         backstoryPast: [
           'grew up with easy meals, familiar routines, and very little practice surviving outdoors.',
@@ -594,16 +711,16 @@ export const skyClanContent: ClanContentProvider = {
         backstoryHabits: [
           'They are sociable and eager, but height, rough footing, and wild prey still unsettle them.',
           'They learn quickly when someone is patient, though nearly every wild skill is new.',
-          'They are used to shared spaces and routine, not sleeping rough on stone and ledge wind.',
+          'They are used to a basket and a full bowl, and have never slept on a cave floor.',
         ],
         backstoryGoals: [
-          'SkyClan frightens them, but its rebuilt certainty feels more solid than the life they left behind.',
+          'They have heard that SkyClan lets a cat be a warrior by day without giving up home altogether, and want to try it.',
           'They want to belong somewhere that teaches them how to stay useful in the wild.',
           'They would rather learn the hard way than drift back to a life that already let them go.',
         ],
         thoughts: [
-          'is trying not to show how strange the ledges still feel underpaw.',
-          'is wondering whether SkyClan can teach them balance before the gorge humiliates them again.',
+          'is trying not to look down.',
+          'is wondering how the daylight warriors make that jump look so easy.',
           'is counting calm faces and hoping effort matters more than clumsiness.',
         ],
         tendencies: ['seeks company quickly', 'tries to be helpful', 'learns best from patient cats', 'watches skilled cats closely'],
@@ -612,29 +729,29 @@ export const skyClanContent: ClanContentProvider = {
     warriorNames: {
       genericPrefixes: SKY_GENERIC_PREFIXES,
       genericSuffixes: SKY_GENERIC_SUFFIXES,
-      clanReadyKittypetPrefixes: ['Poppy', 'Clover', 'Pepper', 'Juniper', 'Fig', 'Olive'],
+      clanReadyKittypetPrefixes: ['Pepper', 'Fig', 'Olive'],
       furColorPrefixes: {
-        gray: ['Stone', 'Mist', 'Ash'],
-        dark: ['Shade', 'Crow', 'Night'],
-        brown: ['Pine', 'Stone', 'Wren'],
-        white: ['Cloud', 'Frost', 'Ivory'],
-        gold: ['Sun', 'Amber', 'Petal'],
+        gray: ['Flint', 'Pewter', 'Fog'],
+        dark: ['Coal', 'Jet', 'Umber'],
+        brown: ['Umber', 'Ochre', 'Larch'],
+        white: ['Chalk', 'Hail', 'Sleet'],
+        gold: ['Copper', 'Rust', 'Wheat'],
       },
       patternPrefixes: {
-        solid: ['Stone', 'Cloud', 'Pine'],
-        'spotted-tabby': ['Speckle', 'Dapple', 'Wren'],
-        mottled: ['Mottle', 'Patch', 'Petal'],
-        smoky: ['Smoke', 'Ash', 'Shade'],
+        solid: ['Gorge', 'Cliff', 'Elm'],
+        'spotted-tabby': ['Teasel', 'Vetch', 'Merlin'],
+        mottled: ['Scree', 'Dunnock', 'Campion'],
+        smoky: ['Smoke', 'Haze', 'Fog'],
       },
       eyeColorPrefixes: {
-        green: ['Leaf', 'Echo', 'Pine'],
-        blue: ['Sky', 'Mist', 'Rain'],
-        amber: ['Sun', 'Amber', 'Wren'],
+        green: ['Furze', 'Broom', 'Yarrow'],
+        blue: ['Gale', 'Squall', 'Drizzle'],
+        amber: ['Ember', 'Flax', 'Harrier'],
       },
       buildPrefixes: {
-        broad: ['Stone', 'Cliff', 'Boulder'],
-        steady: ['Pine', 'Echo', 'Gorge'],
-        light: ['Swift', 'Wren', 'Cloud'],
+        broad: ['Crag', 'Granite', 'Ridge'],
+        steady: ['Gorge', 'Ledge', 'Bluff'],
+        light: ['Swift', 'Pipit', 'Siskin'],
       },
       tailSuffixes: {
         sleek: ['tail', 'fur', 'step'],
@@ -644,12 +761,24 @@ export const skyClanContent: ClanContentProvider = {
       buildSuffixes: {
         broad: ['claw', 'fall', 'pelt'],
         steady: ['step', 'watch'],
-        light: ['flight', 'leap', 'song'],
+        light: ['flight', 'leap', 'spring'],
       },
       boldSuffixes: ['claw', 'leap', 'flight'],
       patientSuffixes: ['watch', 'gaze', 'step'],
-      playfulSuffixes: ['song', 'skip', 'leap'],
-      socialSuffixes: ['heart', 'song', 'whisker'],
+      playfulSuffixes: ['spring', 'skip', 'leap'],
+      socialSuffixes: ['heart', 'whisker', 'stride'],
+    },
+    canonWarriorNames: {
+      Sagepaw: 'Sagenose',
+      Mintpaw: 'Mintfur',
+      Nettlepaw: 'Nettlesplash',
+      Plumpaw: 'Plumwillow',
+      Rabbitpaw: 'Rabbitleap',
+      Creekpaw: 'Creekfeather',
+      // Clovertail and Patchfoot's litter, if the player gives the kits their book names.
+      Sandypaw: 'Sandynose',
+      Birdpaw: 'Birdwing',
+      Honeypaw: 'Honeytail',
     },
     createGeneratedEventCanonNote: (origin) => ({
       source: 'Generated SkyClan event',

@@ -1,9 +1,12 @@
 import type { HerbKind, PreyKind, PreyState, TreeVariant, WorldObject } from '../types'
 import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from './layoutConstants'
 import {
+  ISLAND_TOP_RADIUS,
+  RIVERCLAN_INLAND_POOLS,
   RIVERCLAN_STEPPING_STONES,
   getRiverClanNorthBankNorthEdgeZ,
   getRiverClanNorthBankSouthEdgeZ,
+  projectPointToIslandWaterEdge,
   projectPointToRiverClanFishWaterBand,
 } from './terrain'
 
@@ -66,15 +69,6 @@ const worldLandObject = (
   ...(kind === 'nest' ? { nestDegradation: 0 } : {}),
 })
 
-const waterObject = (id: string, label: string, x: number, z: number, radius: number, description: string): WorldObject => ({
-  id,
-  kind: 'water',
-  label,
-  description,
-  position: { x: scaleLayoutDistance(x), y: LAND_SURFACE_Y, z: scaleLayoutDistance(z) },
-  radius: scaleLayoutDistance(radius),
-})
-
 const worldWaterObject = (id: string, label: string, x: number, z: number, radius: number, description: string): WorldObject => ({
   id,
   kind: 'water',
@@ -98,6 +92,8 @@ const preyRadius = (kind: PreyKind): number => {
       return 0.45
     case 'water-vole':
       return 0.4
+    case 'shrew':
+      return 0.34
     default:
       return 0.4
   }
@@ -149,11 +145,6 @@ const northBankLandObject = (
   return worldLandObject(id, kind, label, point.x, point.z, radius, description, options)
 }
 
-const northBankWaterObject = (id: string, label: string, x: number, depthBlend: number, radius: number, description: string): WorldObject => {
-  const point = getNorthBankPoint(x, depthBlend)
-  return worldWaterObject(id, label, point.x, point.z, radius, description)
-}
-
 const northBankPreyAt = (id: string, kind: PreyKind, label: string, x: number, depthBlend: number, motionSeed: number): PreyState => {
   const point = getNorthBankPoint(x, depthBlend)
   return {
@@ -174,7 +165,9 @@ const northBankPreyAt = (id: string, kind: PreyKind, label: string, x: number, d
   }
 }
 
-export const CAMP_RADIUS = scaleLayoutDistance(70)
+// The camp is the island: anything that scales with "camp radius" (frog roaming, raid rings, ambient
+// river sound anchors) should stay on or just inside the island's meadow edge.
+export const CAMP_RADIUS = ISLAND_TOP_RADIUS
 
 export const FOX_RAID_ENTRY_ANCHORS = [
   { x: scaleLayoutDistance(10.8), y: LAND_SURFACE_Y, z: scaleLayoutDistance(-24.8) },
@@ -224,89 +217,146 @@ const worldFishAtWaterEdge = (id: string, label: string, x: number, z: number, m
   }
 }
 
+const INLAND_POOL_COPY: Record<string, { label: string; description: string }> = {
+  'camp-reed-pool': {
+    label: 'Camp Reed Pool',
+    description: 'A clear backwater the river feeds through the reed bed, close enough to the dens that a thirsty cat never has far to walk.',
+  },
+  'north-island-west-pool': {
+    label: 'North Island West Pool',
+    description: 'A shaded pool on the island’s north side where frogs gather and thirsty cats can stop to drink.',
+  },
+  'north-island-east-pool': {
+    label: 'North Island East Pool',
+    description: 'A reed-rimmed pool tucked just south of the stepping-stone crossing, cool enough to draw frogs and drinking cats.',
+  },
+  'south-sedge-pool': {
+    label: 'South Sedge Pool',
+    description: 'A still pool left behind the southern reeds when the river drops, ringed with sedge and soft mud.',
+  },
+  'west-alder-pool': {
+    label: 'West Alder Pool',
+    description: 'A slow, root-shaded pool on the island’s western side where the water stays cold through greenleaf.',
+  },
+  'north-marsh-pond': {
+    label: 'North Marsh Pond',
+    description: 'A marshy pond on the far bank where soft mud and reed shadow keep the ground cool.',
+  },
+  'east-silt-pond': {
+    label: 'East Silt Pond',
+    description: 'A silty pond on the far bank where floodwater lingers after the river falls.',
+  },
+}
+
+const inlandPoolObjects = (): WorldObject[] =>
+  RIVERCLAN_INLAND_POOLS.map((pool) =>
+    worldWaterObject(
+      pool.id,
+      INLAND_POOL_COPY[pool.id]?.label ?? 'Reed Pool',
+      pool.x,
+      pool.z,
+      pool.radius,
+      INLAND_POOL_COPY[pool.id]?.description ?? 'A still pool among the reeds.',
+    ),
+  )
+
+// River drinking and fishing spots sit on the true shoreline, so the place a cat is sent to is the
+// place the marker stands. The direction is authored; the distance comes from the island outline.
+const shoreWaterObject = (id: string, label: string, directionX: number, directionZ: number, radius: number, description: string): WorldObject => {
+  const shore = projectPointToIslandWaterEdge(directionX, directionZ)
+  return worldWaterObject(id, label, shore.x, shore.z, scaleLayoutDistance(radius), description)
+}
+
 export const CAMP_OBJECTS: WorldObject[] = [
-  landObject('leader-rock', 'lookout-rock', 'Leader Rock', 0, -6.4, 1.8, 'A raised stone and driftwood perch where Crookedstar surveys the island camp.'),
-  landObject('warrior-nest-east', 'nest', "Warriors' Nest", 7.6, 6.8, 2.4, 'A moss-lined den tucked behind reeds and driftwood.'),
-  landObject('warrior-nest-west', 'nest', 'Reed Nest', -7.4, 6.4, 2.2, 'A second sleeping hollow shielded by reed walls.'),
-  landObject('nursery-nest', 'nest', 'Nursery', 0.8, 8.6, 2.5, 'A deeper, warmer hollow lined with moss where queens keep their kits close and sheltered.'),
-  landObject('camp-dirtplace', 'dirtplace', 'Dirtplace', -14.8, -8.4, 1.4, 'A screened sandy hollow beyond the main sleeping area where cats make dirt and cover it, keeping the camp clean.'),
-  waterObject('water-edge', 'River Edge', 15.8, -4.2, 3.1, 'A slick inner bank of clear water where RiverClan cats drink and watch fish close to camp.'),
-  landObject('fresh-kill-pile', 'fresh-kill-pile', 'Fresh-kill Pile', 1.8, 0.9, 1.2, 'The shared prey pile in the center of camp.'),
-  landObject('medicine-den', 'medicine-den', 'Medicine Den', 10.6, -0.4, 2, 'Mudfur’s herb den, quiet and shaded under reeds.'),
+  // --- Heart of camp. Dens are woven from reeds and willow so they can ride out a flood; the warriors'
+  // --- dens stand around a fallen tree, and the leader sleeps among an old willow's roots. ---
+  landObject('leader-rock', 'lookout-rock', 'Leader Rock', 0, -6.4, 1.8, 'A raised stone and driftwood perch where RiverClan’s leader stands to call the Clan together.'),
+  landObject('warrior-nest-east', 'nest', "Warriors' Den", 7.6, 6.8, 2.4, 'One of several small dens woven from reeds and willow stems beside the fallen tree, its walls tucked with feathers and bright river shells.'),
+  landObject('warrior-nest-west', 'nest', "Senior Warriors' Den", -7.4, 6.4, 2.2, 'A second woven den on the far side of the fallen tree, light enough to float if the river ever climbs this high.'),
+  landObject('nursery-nest', 'nest', 'Nursery', 0.8, 9.6, 2.5, 'A snug woven den set deep into a wall of sedge, where queens keep their kits warm, dry, and well away from the current.'),
+  landObject('leader-den', 'nest', "Leader's Den", -3.6, -10.4, 1.9, 'A den of plaited willow branches fitted between the roots of an ancient willow, just behind the Leader Rock.'),
+  landObject('apprentice-nest', 'nest', "Apprentices' Den", -3.2, 14.8, 2, 'A reed den packed with moss to keep out the river chill, where the apprentices whisper after dark.'),
+  landObject('elders-nest', 'nest', "Elders' Den", 9.8, 12.6, 2, 'A woven den on the higher ground above the others, the last in camp that floodwater would reach.'),
+  landObject('camp-dirtplace', 'dirtplace', 'Dirtplace', -14.8, -8.4, 1.4, 'A screened sandy hollow beyond the sleeping dens where cats make dirt and cover it, keeping the camp clean.'),
+  landObject('fresh-kill-pile', 'fresh-kill-pile', 'Fresh-kill Pile', 1.8, 0.9, 1.2, 'The shared prey pile in the center of camp, mostly silver with fish.'),
+  landObject('medicine-den', 'medicine-den', 'Medicine Den', 10.6, -0.4, 2, 'Mudfur’s den, a quiet space screened by thick walls of sedge, with a hollow at the side where he sleeps.'),
   landObject('herb-cache', 'herb-cache', 'Herb Cache', 13.2, 2.4, 1.2, 'Mudfur keeps dried, already-gathered herbs bundled here close to the den.'),
-  landObject('scratch-tree', 'tree', 'Scratch Tree', -11.6, -1.2, 1.3, 'A sturdy camp-edge tree, perfect for scratching bark and scent marking.'),
-  landObject('driftwood-log', 'log', 'Driftwood Log', 4.8, -6.1, 1.6, 'A sun-warmed log overlooking the shallows.'),
-  landObject('warm-stone', 'sunning-stone', 'Warm Stone', 14.3, 4.2, 1.7, 'A flat river stone that catches the sun and dries damp fur fast.'),
+  landObject('scratch-tree', 'tree', 'Scratch Willow', -11.6, -1.2, 1.3, 'A sturdy camp-edge willow, perfect for scratching bark and scent marking.', { treeVariant: 'willow' }),
+  landObject('driftwood-log', 'log', 'Fallen Tree', 0, 4.4, 1.6, 'An old fallen tree lying across the clearing, with the warriors’ dens gathered around it. It is a favorite place to sit and share tongues.'),
+  landObject('warm-stone', 'sunning-stone', 'Warm Stone', 16.4, 6.8, 1.7, 'A flat river stone that catches the sun and dries damp fur fast.'),
   landObject('reed-marker', 'reed-marker', 'Reed Border', -13.4, 5.3, 1.8, 'A thick curtain of reeds where RiverClan cats renew their scent marks.'),
+  landObject('sedge-tunnel', 'reed-marker', 'Sedge Tunnel', 4.2, -17.2, 1.7, 'The way into camp from the stepping stones, a path pushed through sedge so thick that a cat brushes both sides.'),
+  landObject('camp-moss-bed', 'moss-pile', 'Camp Moss Bed', -9.6, 12.8, 1.3, 'A heap of dry moss and soft reed-down kept near the dens for relining nests.'),
 
-  waterObject('eastern-fishing-bank', 'Eastern Fishing Bank', 31.4, -2.6, 3.4, 'A broad eastern shelf of shallows where RiverClan cats can drink or watch for flashes beneath the water.'),
-  waterObject('southern-shallows', 'Southern Shallows', -8.4, 31.6, 3.3, 'A quiet bend of water along the southern shore, slick with mud and easy to reach.'),
-  waterObject('western-inlet', 'Western Inlet', -34.2, 6.8, 3.4, 'A slower inlet on the western side where cats can drink or wait for fish close to shore.'),
-  waterObject('northeast-wash', 'Northeast Wash', 38.4, -24.6, 3.2, 'A bright northeastern wash where the current spreads thin over polished mud.'),
+  // --- Water. Order matters here: when several targets score the same, autonomous cats favor the
+  // --- earliest entries. The river-fed camp pool comes first so a thirsty cat has a short walk, then
+  // --- the open river edge. Pool positions come from the terrain's pool registry. ---
+  ...inlandPoolObjects().slice(0, 1),
+  shoreWaterObject('water-edge', 'River Edge', 0.86, -0.5, 3.1, 'The nearest stretch of riverbank to camp, where RiverClan cats lap from the current and watch for fish.'),
+  ...inlandPoolObjects().slice(1),
 
-  herbPatch('dock-patch', 'Dock Patch', 18.6, 18.8, 1.2, 'dock', 'A low spread of dock leaves useful for sore pads and stings.'),
-  herbPatch('horsetail-stand', 'Horsetail Stand', 23.8, -17.6, 1.2, 'horsetail', 'A stiff stand of horsetail used to clean and dress rough wounds.'),
-  herbPatch('coltsfoot-shelf', 'Coltsfoot Shelf', 8.4, 28.6, 1.1, 'coltsfoot', 'Drying coltsfoot tucked on a sandy shelf for coughs and troubled breathing.'),
+  // More river shoreline for drinking and bank fishing.
+  shoreWaterObject('eastern-fishing-bank', 'Eastern Fishing Bank', 0.97, 0.26, 3.4, 'A broad eastern shelf of shallows where a patient cat can hook fish out with one paw.'),
+  shoreWaterObject('southern-shallows', 'Southern Shallows', 0.12, 1, 3.3, 'A quiet bend of water along the southern shore, slick with mud and easy to wade.'),
+  shoreWaterObject('western-inlet', 'Western Inlet', -1, -0.3, 3.4, 'A slower inlet on the western side where fish idle close to shore.'),
+
+  // --- Herbs ---
+  herbPatch('dock-patch', 'Dock Patch', 18.6, 18.8, 1.2, 'dock', 'A low spread of dock leaves chewed and rubbed on scratches and sore pads.'),
+  herbPatch('horsetail-stand', 'Horsetail Stand', 23.8, -17.6, 1.2, 'horsetail', 'A stiff stand of horsetail packed onto wounds that have turned bad.'),
+  herbPatch('coltsfoot-shelf', 'Coltsfoot Shelf', 8.4, 28.6, 1.1, 'coltsfoot', 'Coltsfoot growing on a sandy shelf, gathered for coughs and troubled breathing.'),
   herbPatch('catmint-screen', 'Catmint Screen', -24.2, -22.4, 1.2, 'catmint', 'A screened patch of catmint hidden behind cool northern reeds, saved for greencough.'),
-  herbPatch('cobweb-willow-cache', 'Cobweb Willow Cache', 28.6, 11.8, 1.1, 'cobweb', 'A bark shelf laced with cobweb for binding bleeding wounds.'),
-  herbPatch('burdock-store', 'Burdock Store', -32.4, 19.6, 1.2, 'burdock-root', 'Thick burdock roots kept for infected bites, torn skin, and foul wounds.'),
-  herbPatch('tansy-clump', 'Tansy Clump', -16.2, 31.4, 1.1, 'tansy', 'A dry clump of tansy gathered for coughs and general soreness.'),
-  herbPatch('comfrey-hollow', 'Comfrey Hollow', 34.8, -11.6, 1.1, 'comfrey', 'A cool hollow where comfrey grows in damp shade, useful for sprains and swelling.'),
-  herbPatch('marigold-patch', 'Marigold Patch', 2.8, 36.2, 1.1, 'marigold', 'Bright marigold heads drying above the southern sun for wound poultices.'),
-  herbPatch('nettle-bank', 'Nettle Bank', -38.4, -4.6, 1.1, 'nettle', 'Dry nettle gathered well away from the paths to help swelling and stiffness.'),
-  waterObject('north-island-west-pool', 'North Island West Pool', -18.6, -27.8, 2.5, 'A shaded pool on the island’s north side where frogs gather and thirsty cats can stop to drink.'),
-  waterObject('north-island-east-pool', 'North Island East Pool', 18.8, -29.4, 2.35, 'A reed-rimmed north-island pool tucked just south of the bridge approach, cool enough to draw frogs and drinking cats.'),
-  landObject('north-island-willow', 'tree', 'North Island Willow', -27.4, -30.4, 1.3, 'A willow spreading over the west side of the northern island pools, its roots gripping damp sand and moss.', { treeVariant: 'willow' }),
-  landObject('north-island-alder', 'tree', 'North Island Alder', 26.2, -26.6, 1.24, 'A dark alder on the island’s north side, standing above reeds and the eastern pool.'),
-  landObject('north-island-birch', 'tree', 'North Island Birch', 9.6, -22.8, 1.22, 'A pale birch marking the northern island path that leads toward the bridge.'),
-  landObject('north-island-drift-log', 'log', 'North Island Drift Log', -6.8, -24.2, 1.45, 'A drift log dropped high on the northern island side where cats can pause before crossing.'),
-  landObject('north-island-reeds-west', 'reed-marker', 'North Island Reeds', -11.8, -30.8, 1.8, 'A cool fringe of reeds between the north-island pools and the bridge path.'),
-  landObject('north-island-reeds-east', 'reed-marker', 'North Island Reed Screen', 24.8, -31.4, 1.75, 'A dense eastern reed screen sheltering frogs and small prey near the north-island pool.'),
-  herbPatch('north-island-dock', 'North Island Dock', -22.4, -20.6, 1.05, 'dock', 'Dock leaves growing beside the north-island pools where damp soil stays soft.'),
+  herbPatch('cobweb-willow-cache', 'Cobweb Willow', 28.6, 11.8, 1.1, 'cobweb', 'A bark shelf laced with cobweb for binding bleeding wounds.'),
+  herbPatch('burdock-store', 'Burdock Stand', -30.4, 19.6, 1.2, 'burdock-root', 'Thick burdock dug for infected bites, torn skin, and foul wounds.'),
+  herbPatch('tansy-clump', 'Tansy Clump', -16.2, 33.4, 1.1, 'tansy', 'A dry clump of tansy gathered to ease coughs.'),
+  herbPatch('comfrey-hollow', 'Comfrey Hollow', 34.8, -11.6, 1.1, 'comfrey', 'A cool hollow where comfrey grows in damp shade, its roots chewed into a poultice for sprains and broken bones.'),
+  herbPatch('marigold-patch', 'Marigold Patch', 2.8, 37.6, 1.1, 'marigold', 'Bright marigold growing along the sunny southern edge, picked for wound poultices.'),
+  herbPatch('nettle-bank', 'Nettle Bank', -38.4, -4.6, 1.1, 'nettle', 'Nettle growing well away from the paths, gathered to help swelling and stiffness.'),
+  herbPatch('north-island-dock', 'North Island Dock', -22.4, -18.6, 1.05, 'dock', 'Dock leaves growing beside the north-island pools where damp soil stays soft.'),
   herbPatch('north-island-coltsfoot', 'North Island Coltsfoot', 16.8, -19.4, 1.02, 'coltsfoot', 'A cool patch of coltsfoot on the island’s northern side above the reed-fringed pools.'),
 
-  northBankLandObject('north-bank-willow', 'tree', 'North Bank Willow', -84, 0.24, 0.98, 'A wind-bent willow standing above the stepping-stone crossing on the widened north riverbank.', { treeVariant: 'willow' }),
-  northBankLandObject('northwest-root-willow', 'tree', 'Northwest Root Willow', -112, 0.3, 0.98, 'A rooted willow leaning over the colder northwest bank where floodwater leaves rough bark and claw-marked roots.', { treeVariant: 'willow' }),
-  landObject('west-inlet-willow', 'tree', 'West Inlet Willow', -39.6, 10.8, 1.3, 'A reed-brushed willow rising above the western inlet where still water laps at exposed roots.', { treeVariant: 'willow' }),
-  northBankLandObject('north-channel-alder', 'tree', 'North Channel Alder', -18, 0.18, 0.94, 'A dark alder gripping the north riverbank just above the cold channel and the stepping stones.'),
-  landObject('south-bank-birch', 'tree', 'South Bank Birch', 8.8, 34.6, 1.3, 'A pale riverside tree with roots clawing into the damp southern soil.'),
-  landObject('south-reed-willow', 'tree', 'South Reed Willow', -4.6, 26.8, 1.3, 'A low willow standing just back from the southern reedline where the ground stays soft but dry enough for roots.', { treeVariant: 'willow' }),
+  // --- Island outskirts ---
+  landObject('north-island-willow', 'tree', 'North Island Willow', -27.4, -30.4, 1.3, 'A willow spreading over the west side of the northern island pools, its roots gripping damp sand and moss.', { treeVariant: 'willow' }),
+  landObject('north-island-alder', 'tree', 'North Island Alder', 27.2, -24.6, 1.24, 'A dark alder on the island’s north side, standing above reeds and the eastern pool.'),
+  landObject('north-island-birch', 'tree', 'North Island Birch', 9.6, -22.8, 1.22, 'A pale birch marking the northern island path that leads toward the stepping stones.'),
+  landObject('north-island-drift-log', 'log', 'North Island Drift Log', -6.8, -24.2, 1.45, 'A drift log dropped high on the northern island side where cats can pause before crossing.'),
+  landObject('north-island-reeds-west', 'reed-marker', 'North Island Reeds', -10.4, -33.6, 1.8, 'A cool fringe of reeds between the north-island pools and the crossing path.'),
+  landObject('north-island-reeds-east', 'reed-marker', 'North Island Reed Screen', 26.8, -33.4, 1.75, 'A dense eastern reed screen sheltering frogs and small prey near the north-island pool.'),
+  landObject('west-inlet-willow', 'tree', 'West Inlet Willow', -40.6, 12.4, 1.3, 'A reed-brushed willow rising above the western inlet where still water laps at exposed roots.', { treeVariant: 'willow' }),
+  landObject('south-bank-birch', 'tree', 'South Bank Birch', 9.6, 33.2, 1.3, 'A pale riverside tree with roots clawing into the damp southern soil.'),
+  landObject('south-reed-willow', 'tree', 'South Reed Willow', -2.2, 24.6, 1.3, 'A low willow standing just back from the southern reedline where the ground stays soft but dry enough for roots.', { treeVariant: 'willow' }),
   landObject('southwest-bank-willow', 'tree', 'Southwest Bank Willow', -24.6, 36.8, 1.3, 'A broad willow standing above the southwest bank where the mud gives way to firmer roots and reed-shadow.', { treeVariant: 'willow' }),
-  landObject('western-bank-log', 'log', 'Western Bank Log', -29.6, 10.7, 1.6, 'A half-bleached log left high on the western shore after flooding.'),
-  northBankLandObject('east-bank-log', 'log', 'East Bank Log', 86, 0.3, 1.12, 'A stripped riverside log beached along the east bank where the sandy shoulder rises into firmer ground.'),
-  northBankLandObject('north-drift-log', 'log', 'North Drift Log', 12, 0.28, 1.14, 'A snag of driftwood jammed into reeds on the north riverbank just beyond the stepping stones.'),
-  northBankLandObject('northwest-drift-log', 'log', 'Northwest Drift Log', -100, 0.46, 1.16, 'A long flood-carried trunk lodged high on the northwest bank below the willow roots.'),
-  northBankLandObject('north-reed-bed', 'reed-marker', 'North Reed Bed', 34, 0.18, 1.4, 'A thick spill of reeds and scent-marks bordering the cold north riverbank.'),
-  landObject('west-reed-fringe', 'reed-marker', 'West Reed Fringe', -33.4, -8.8, 2, 'A denser western fringe where scent gathers among damp stalks and root mats.'),
-  landObject('river-lookout', 'lookout-rock', 'River Lookout', 29.2, 14.6, 1.9, 'A low shelf of stone above the eastern current, useful for watching both camp and river traffic.'),
-  northBankLandObject('east-shelf-birch', 'tree', 'East Shelf Birch', 74, 0.26, 0.92, 'A slim birch holding to the eastern shelf above the meandering sandy river edge.'),
+  landObject('western-bank-log', 'log', 'Western Bank Log', -27.6, 13.4, 1.6, 'A half-bleached log left high on the western shore after flooding.'),
+  landObject('west-reed-fringe', 'reed-marker', 'West Reed Fringe', -33.4, -10.8, 2, 'A denser western fringe where scent gathers among damp stalks and root mats.'),
+  landObject('river-lookout', 'lookout-rock', 'River Lookout', 29.2, 16.6, 1.9, 'A low shelf of stone above the eastern current, useful for watching both camp and river traffic.'),
   landObject('east-current-willow', 'tree', 'East Current Willow', 35.4, 6.4, 1.3, 'A river-bent willow leaning over the eastern current where the bank drops toward open water.', { treeVariant: 'willow' }),
   landObject('southern-sun-stone', 'sunning-stone', 'Southern Sun Stone', 24.8, 28.1, 1.8, 'A broad warm rock on the southern edge where damp fur dries quickly in open light.'),
-  landObject('outer-moss-bed', 'moss-pile', 'Outer Moss Bed', -18.9, 27.8, 1.4, 'A patch of dry moss tucked above the southern reeds, tempting for nest-lining and bedding.'),
-  northBankLandObject('north-training-ring', 'training-hollow', 'North Training Ring', -46, 0.48, 1.54, 'A rougher practice patch on the north riverbank where cats can test turns on uneven ground.'),
-  landObject('far-east-willow', 'tree', 'Far East Willow', 42.1, 18.6, 1.3, 'A tall willow standing over the island’s far eastern reach and the water below it.', { treeVariant: 'willow' }),
-  landObject('south-bend-willow', 'tree', 'South Bend Willow', 19.4, 34.8, 1.3, 'A sunlit willow overlooking the southern bend where warm mud and slower water gather below.', { treeVariant: 'willow' }),
+  landObject('outer-moss-bed', 'moss-pile', 'Outer Moss Bed', -18.9, 25.8, 1.4, 'A patch of dry moss tucked above the southern reeds, tempting for nest-lining and bedding.'),
+  landObject('western-moss-bed', 'moss-pile', 'Western Moss Bed', -33.4, 24.6, 1.3, 'A drier western patch of moss tucked under reeds and root mats.'),
+  landObject('far-east-willow', 'tree', 'Far East Willow', 40.6, 19.2, 1.3, 'A tall willow standing over the island’s far eastern reach and the water below it.', { treeVariant: 'willow' }),
+  landObject('south-bend-willow', 'tree', 'South Bend Willow', 19.4, 36.8, 1.3, 'A sunlit willow overlooking the southern bend where warm mud and slower water gather below.', { treeVariant: 'willow' }),
   landObject('south-bend-log', 'log', 'South Bend Log', 14.2, 31.2, 1.6, 'A broad drift log settled above the southern bend where reeds and warm mud gather.'),
   landObject('southern-drift-log', 'log', 'Southern Drift Log', -12.4, 38.7, 1.6, 'A heavy trunk left high after floodwater peeled back from the southern edge.'),
-  landObject('western-moss-bed', 'moss-pile', 'Western Moss Bed', -36.8, 15.4, 1.3, 'A drier western patch of moss tucked under reeds and root mats.'),
-  landObject('reed-maze-marker', 'reed-marker', 'Reed Maze Marker', 35.6, -27.8, 1.9, 'A tall spill of reeds marking a narrow path through the northeastern banks.'),
-  northBankLandObject('northeast-wash-willow', 'tree', 'Northeast Wash Willow', 110, 0.28, 0.96, 'A pale willow gripping the far northeast bank where polished mud gives way to higher ground.', { treeVariant: 'willow' }),
-  landObject('mudflat-hollow', 'training-hollow', 'Mudflat Hollow', -26.2, 30.6, 2.1, 'A churned patch of southern mud where footing drills and pounce practice leave marks.'),
-  northBankLandObject('stone-spine', 'lookout-rock', 'Stone Spine', 52, 0.62, 1.34, 'A broken rise of stone peering over the northern current and the stepping-stone crossing.'),
-  landObject('water-watch-stone', 'sunning-stone', 'Water Watch Stone', -40.2, 18.4, 1.8, 'A broad western stone that stays warm and offers a clear watch over the inlet.'),
-  landObject('far-west-drift-log', 'log', 'Far West Drift Log', -43.2, -5.2, 1.5, 'A weathered log half-sunk in the western reed edge where old floodwater dropped it.'),
-  landObject('reed-barrow', 'reed-marker', 'Reed Barrow', -44.1, 4.8, 1.9, 'A thick western knot of reeds where scents, moss, and blown-down stems gather.'),
-  northBankWaterObject('northwest-backwater-pond', 'Northwest Backwater Pond', -96, 0.62, 2.4, 'A still northwest pond tucked behind reeds and willow roots on the north bank.'),
-  northBankWaterObject('north-marsh-pond', 'North Marsh Pond', -28, 0.72, 2.2, 'A marshy interior pond where soft mud and reed shadow keep the ground cool.'),
-  northBankWaterObject('central-silt-pond', 'Central Silt Pond', 12, 0.76, 2.35, 'A silty pond in the interior of the north bank where floodwater lingers after the river falls.'),
-  northBankWaterObject('east-silt-pond', 'East Silt Pond', 92, 0.68, 2.2, 'A broad eastern pond ringed with sand and roots where insects and frogs gather.'),
-  northBankLandObject('northwest-shelf-stone', 'lookout-rock', 'Northwest Shelf Stone', -64, 0.64, 1.28, 'A slab of pale stone rising above the west half of the north bank.'),
-  northBankLandObject('north-sun-stone', 'sunning-stone', 'North Sun Stone', -6, 0.8, 1.22, 'A warm stone set above the north bank ponds where damp fur dries quickly.'),
-  northBankLandObject('north-pool-stone', 'sunning-stone', 'North Pool Stone', 98, 0.78, 1.18, 'A smooth stone beside the eastern pond where cats can watch ripples and insects.'),
-  northBankLandObject('north-reed-fringe-west', 'reed-marker', 'North Reed Fringe', -118, 0.18, 1.32, 'A western fringe of reeds crowding the sandy edge of the north bank.'),
-  northBankLandObject('north-reed-fringe-east', 'reed-marker', 'East Reed Fringe', 118, 0.18, 1.32, 'A far-eastern fringe of reeds rattling above the sandy river edge.'),
-  northBankLandObject('east-bank-willow', 'tree', 'East Bank Willow', 92, 0.22, 0.94, 'A river-bent willow leaning over the eastern end of the widened north bank.', { treeVariant: 'willow' }),
-  northBankLandObject('far-east-bank-willow', 'tree', 'Far East Bank Willow', 120, 0.34, 0.94, 'A tall willow standing over the far eastern north bank and its sandy outer edge.', { treeVariant: 'willow' }),
+  landObject('reed-maze-marker', 'reed-marker', 'Reed Maze Marker', 36.6, -24.8, 1.9, 'A tall spill of reeds marking a narrow path through the northeastern banks.'),
+  landObject('mudflat-hollow', 'training-hollow', 'Mudflat Hollow', -27.2, 29.6, 2.1, 'A churned patch of southern mud where apprentices drill their footing and practice the fishing scoop.'),
+  landObject('water-watch-stone', 'sunning-stone', 'Water Watch Stone', -36.6, 18.1, 1.8, 'A broad western stone that stays warm and offers a clear watch over the inlet.'),
+  landObject('far-west-drift-log', 'log', 'Far West Drift Log', -43.2, -3.2, 1.5, 'A weathered log half-sunk in the western reed edge where old floodwater dropped it.'),
+  landObject('reed-barrow', 'reed-marker', 'Reed Barrow', -44.1, 6.8, 1.9, 'A thick western knot of reeds where scents, moss, and blown-down stems gather.'),
+
+  // --- Far bank, reached by the stepping stones. Kept within a short run of the crossing so a cat
+  // --- that wanders over can still get home for water and prey. ---
+  northBankLandObject('north-bank-willow', 'tree', 'Far Bank Willow', -42, 0.24, 0.98, 'A wind-bent willow standing above the stepping-stone crossing on the far riverbank.', { treeVariant: 'willow' }),
+  northBankLandObject('north-channel-alder', 'tree', 'Channel Alder', -16, 0.18, 0.94, 'A dark alder gripping the far bank just above the cold channel and the stepping stones.'),
+  northBankLandObject('beech-copse', 'tree', 'Beech Copse', -28, 0.62, 1.1, 'The tallest of a little stand of beeches on the high ground beyond the crossing. Mentors bring apprentices here to train on dry land.'),
+  northBankLandObject('beech-copse-west', 'tree', 'Beech Copse', -35, 0.7, 1, 'A smooth-barked beech at the edge of the copse, looking out toward the marsh and the moor beyond.'),
+  northBankLandObject('beech-copse-north', 'tree', 'Beech Copse', -27, 0.8, 1, 'A beech at the back of the copse, its fallen leaves deep enough to hide a crouching apprentice.'),
+  northBankLandObject('east-shelf-birch', 'tree', 'East Shelf Birch', 38, 0.26, 0.92, 'A slim birch holding to the eastern shelf above the meandering sandy river edge.'),
+  northBankLandObject('east-bank-willow', 'tree', 'East Bank Willow', 56, 0.22, 0.94, 'A river-bent willow leaning over the far bank where the sand rises into firmer ground.', { treeVariant: 'willow' }),
+  northBankLandObject('north-drift-log', 'log', 'Far Bank Drift Log', 12, 0.28, 1.14, 'A snag of driftwood jammed into reeds on the far bank just beyond the stepping stones.'),
+  northBankLandObject('northwest-drift-log', 'log', 'Flood Trunk', -54, 0.4, 1.16, 'A long flood-carried trunk lodged high on the far bank below the willow roots.'),
+  northBankLandObject('north-reed-bed', 'reed-marker', 'Far Bank Reed Bed', 26, 0.16, 1.4, 'A thick spill of reeds and scent marks bordering the cold far bank.'),
+  northBankLandObject('north-reed-fringe-west', 'reed-marker', 'West Reed Fringe', -60, 0.18, 1.32, 'A fringe of reeds crowding the sandy edge of the far bank.'),
+  northBankLandObject('stone-spine', 'lookout-rock', 'Stone Spine', 30, 0.46, 1.34, 'A broken rise of stone peering over the northern current and the stepping-stone crossing.'),
+  northBankLandObject('north-sun-stone', 'sunning-stone', 'Far Bank Sun Stone', -8, 0.44, 1.22, 'A warm stone set above the far bank where damp fur dries quickly.'),
   ...RIVERCLAN_STEPPING_STONES.map((stone, index) =>
     worldLandObject(
       stone.id,
@@ -315,77 +365,85 @@ export const CAMP_OBJECTS: WorldObject[] = [
       stone.x,
       stone.z,
       Math.max(stone.radiusX, stone.radiusZ) * 0.72,
-      'A water-worn stone in the footbridge linking RiverClan’s island camp to the north riverbank.',
+      'A water-worn stone in the crossing that links RiverClan’s island camp to the far riverbank.',
     ),
   ),
 ]
 
 export const INITIAL_PREY: PreyState[] = [
+  // Fish hold in the fish-only band around the island...
   ...([
-    ['fish-1', 'River Fish', 16.9, -4.8, 0.9],
-    ['fish-2', 'Shelf Fish', 32.8, -1.1, 2.3],
-    ['fish-3', 'Ripple Fish', 40.2, 10.4, 3.1],
-    ['fish-4', 'Channel Fish', 7.3, -33.1, 4.6],
-    ['fish-5', 'Northern Fish', 6.4, -58.4, 5.4],
-    ['fish-6', 'Shallows Fish', -9.7, 32.8, 6.8],
+    ['fish-1', 'River Fish', 16.9, -9.8, 0.9],
+    ['fish-2', 'Shelf Fish', 32.8, 8.6, 2.3],
+    ['fish-3', 'Ripple Fish', 34.2, 22.4, 3.1],
+    ['fish-4', 'Channel Fish', 14.3, -33.1, 4.6],
+    ['fish-5', 'Minnow Shoal', -10.4, -38.4, 5.4],
+    ['fish-6', 'Shallows Fish', 4.7, 32.8, 6.8],
     ['fish-7', 'Bend Fish', 19.8, 39.7, 7.5],
-    ['fish-8', 'Inlet Fish', -35.4, 5.6, 8.1],
-    ['fish-9', 'Backwater Fish', -41.6, -11.2, 8.9],
+    ['fish-8', 'Inlet Fish', -35.4, -10.6, 8.1],
+    ['fish-9', 'Backwater Fish', -41.6, 11.2, 8.9],
     ['fish-10', 'Wash Fish', 38.6, -25.8, 9.4],
+    ['fish-11', 'Reed-shadow Fish', -22.6, 34.2, 9.9],
+    ['fish-12', 'Deep-bend Fish', -38.2, 26.4, 10.4],
+    // A second fish off each bank-fishing spot, so one catch does not empty the spot for the next cat.
+    ['fish-17', 'Edge Fish', 26.7, -13.6, 12.9],
+    ['fish-18', 'Sunlit Fish', 28.4, 9.5, 13.4],
+    ['fish-19', 'Gravel Fish', 1.8, 29.9, 13.8],
+    ['fish-20', 'Slow-water Fish', -28.2, -10.3, 14.3],
   ] as Array<[string, string, number, number, number]>).map(([id, label, x, z, motionSeed]) =>
     fishAtWaterEdge(id, label, x, z, motionSeed),
   ),
+  // ...and along the far bank near the crossing.
   ...([
-    ['fish-11', 'North Fringe Fish', -108, 0.1, 9.9],
-    ['fish-12', 'Backwater Fish', -72, 0.12, 10.4],
-    ['fish-13', 'Cold Channel Fish', -12, 0.08, 10.9],
-    ['fish-14', 'Stone Run Fish', 36, 0.1, 11.3],
-    ['fish-15', 'East Reach Fish', 88, 0.12, 11.8],
-    ['fish-16', 'Far Bank Fish', 118, 0.08, 12.3],
+    ['fish-13', 'Cold Channel Fish', -22, 0.08, 10.9],
+    ['fish-14', 'Stone Run Fish', 24, 0.1, 11.3],
+    ['fish-15', 'East Reach Fish', 52, 0.12, 11.8],
+    ['fish-16', 'Far Bank Fish', -50, 0.08, 12.3],
   ] as Array<[string, string, number, number, number]>).map(([id, label, x, depthBlend, motionSeed]) => {
     const point = getNorthBankPoint(x, depthBlend)
     return worldFishAtWaterEdge(id, label, point.x, point.z, motionSeed)
   }),
+  // Frogs keep to the island's still pools (the simulation homes each one on its nearest pool).
   ...([
-    ['frog-1', 'Camp Frog', -7.4, -5.6, 1.6],
-    ['frog-2', 'Bog Frog', -15.8, 24.4, 2.7],
-    ['frog-3', 'South Bank Frog', 6.2, 22.8, 3.9],
-    ['frog-4', 'Marsh Frog', -28.6, 27.4, 4.8],
-    ['frog-5', 'Reed Frog', 12.8, -18.8, 5.7],
-    ['frog-6', 'Mud Frog', -33.2, -6.6, 6.6],
-    ['frog-7', 'Shelf Frog', 30.2, 15.8, 7.8],
-    ['frog-8', 'Warm Bank Frog', 20.4, 30.6, 8.7],
+    ['frog-1', 'Camp Frog', 13.6, -5.4, 1.6],
+    ['frog-2', 'Bog Frog', -10.2, 30.4, 2.7],
+    ['frog-4', 'Marsh Frog', -8.6, 29.6, 4.8],
+    ['frog-5', 'Reed Frog', 17.2, -28.2, 5.7],
+    ['frog-6', 'Mud Frog', -33.2, 5.6, 6.6],
+    ['frog-8', 'Root Frog', -32.8, 8.4, 8.7],
     ['frog-9', 'North Pool Frog', -18.2, -28.4, 9.2],
     ['frog-10', 'Reed Pool Frog', 19.6, -30.2, 9.8],
   ] as Array<[string, string, number, number, number]>).map(([id, label, x, z, motionSeed]) => preyAt(id, 'frog', label, x, z, motionSeed)),
+  // Water voles work the reed margins.
   ...([
-    ['frog-11', 'Backwater Frog', -94, 0.62, 10.3],
-    ['frog-12', 'Marsh Pool Frog', -24, 0.74, 10.9],
-    ['frog-13', 'Silt Pond Frog', 10, 0.78, 11.5],
-    ['frog-14', 'East Pond Frog', 90, 0.7, 12.1],
-    ['frog-15', 'Fringe Frog', 114, 0.26, 12.7],
-  ] as Array<[string, string, number, number, number]>).map(([id, label, x, depthBlend, motionSeed]) =>
-    northBankPreyAt(id, 'frog', label, x, depthBlend, motionSeed),
-  ),
-  ...([
-    ['vole-1', 'Camp Vole', 10.4, 8.8, 1.5],
+    ['vole-1', 'Camp Vole', 12.4, 16.8, 1.5],
     ['vole-2', 'North Run Vole', 18.6, -12.4, 2.5],
-    ['vole-3', 'Reed Vole', -14.8, 12.6, 3.5],
-    ['vole-4', 'Cold Bank Vole', -24.8, -18.2, 4.5],
+    ['vole-3', 'Reed Vole', -16.8, 12.6, 3.5],
+    ['vole-4', 'Cold Bank Vole', -24.8, -16.2, 4.5],
     ['vole-5', 'Shore Vole', 28.4, 4.6, 5.5],
-    ['vole-6', 'East Run Vole', 34.8, -16.4, 6.5],
-    ['vole-7', 'Inlet Vole', -32.6, 8.4, 7.5],
-    ['vole-8', 'South Run Vole', 6.4, 33.8, 8.5],
-    ['vole-9', 'North Pool Vole', -10.8, -23.6, 9.1],
+    ['vole-6', 'East Run Vole', 32.8, -16.4, 6.5],
+    ['vole-8', 'South Run Vole', 6.4, 31.8, 8.5],
     ['vole-10', 'North Reed Vole', 13.4, -21.8, 9.7],
   ] as Array<[string, string, number, number, number]>).map(([id, label, x, z, motionSeed]) => preyAt(id, 'water-vole', label, x, z, motionSeed)),
   ...([
-    ['vole-11', 'North Fringe Vole', -112, 0.34, 10.2],
-    ['vole-12', 'Ridge Vole', -58, 0.56, 10.8],
-    ['vole-13', 'Pondside Vole', -4, 0.7, 11.4],
-    ['vole-14', 'Stone Run Vole', 44, 0.58, 12],
-    ['vole-15', 'East Bank Vole', 102, 0.42, 12.6],
+    ['vole-11', 'Far Bank Vole', -30, 0.34, 10.2],
+    ['vole-12', 'Stone Run Vole', 22, 0.4, 12],
   ] as Array<[string, string, number, number, number]>).map(([id, label, x, depthBlend, motionSeed]) =>
     northBankPreyAt(id, 'water-vole', label, x, depthBlend, motionSeed),
   ),
+  // Water shrews hunt grubs along the bank.
+  ...([
+    ['shrew-1', 'Water Shrew', -36.6, -2.4, 7.5],
+    ['shrew-2', 'Water Shrew', -10.8, -23.6, 9.1],
+    ['shrew-3', 'Water Shrew', 14.4, 27.6, 3.9],
+    ['shrew-4', 'Water Shrew', 24.2, 8.8, 7.8],
+  ] as Array<[string, string, number, number, number]>).map(([id, label, x, z, motionSeed]) => preyAt(id, 'shrew', label, x, z, motionSeed)),
+  // Water birds dabble in the reeds a little way back from the shore.
+  ...([
+    ['bird-1', 'Moorhen', 24.6, -6.4, 3.3],
+    ['bird-2', 'Coot', -20.4, 22.6, 5.1],
+    ['bird-3', 'Reed Warbler', -28.2, -12.8, 7.2],
+    ['bird-4', 'Young Mallard', 22.4, 24.2, 9.6],
+    ['bird-5', 'Moorhen', 2.4, -28.6, 11.1],
+  ] as Array<[string, string, number, number, number]>).map(([id, label, x, z, motionSeed]) => preyAt(id, 'bird', label, x, z, motionSeed)),
 ]

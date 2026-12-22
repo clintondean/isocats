@@ -35,11 +35,13 @@ const SHADOWCLAN_MAX_X = SHADOWCLAN_HALF_WIDTH
 const SHADOWCLAN_BASE_SOUTH_EDGE_Z = scale(-44)
 const SHADOWCLAN_BASE_NORTH_EDGE_Z = scale(45)
 const SHADOWCLAN_BOUNDARY_MARGIN = scale(0.9)
+const SHADOWCLAN_EDGE_INSET = scale(2.6)
 
 const SHADOWCLAN_HOLLOW_RADIUS_X = scale(15)
 const SHADOWCLAN_HOLLOW_RADIUS_Z = scale(12.5)
 const SHADOWCLAN_HOLLOW_WALL_WIDTH = 0.23
 const SHADOWCLAN_INTERNAL_WATER_SURFACE_Y = LAND_SURFACE_Y - 0.44
+const SHADOWCLAN_HOLLOW_WATER_SURFACE_Y = LAND_SURFACE_Y - 0.8
 const SHADOWCLAN_STREAM_HALF_WIDTH = scale(2.2)
 const SHADOWCLAN_STREAM_BANK_BLEND = scale(5.4)
 const SHADOWCLAN_STREAM_ACCESS_MARGIN = scale(1.02)
@@ -59,11 +61,42 @@ const SHADOWCLAN_STREAM_POINTS = [
   { x: scale(46.0), z: scale(40.0) },
 ] as const
 
+// Shallow gravel fords where the marsh stream can be crossed with dry paws.
+// ShadowClan cats are not swimmers: patrols cross here instead of wading the
+// deep peat channel. Each ford is anchored to a point on the stream polyline.
+const SHADOWCLAN_FORD_HALF_LENGTH = scale(1.9)
+const SHADOWCLAN_FORD_ANCHOR_OFFSET = SHADOWCLAN_STREAM_HALF_WIDTH + scale(1.7)
+const SHADOWCLAN_FORD_CAPTURE_RADIUS = SHADOWCLAN_STREAM_HALF_WIDTH + scale(2.4)
+const SHADOWCLAN_POOL_AVOID_MARGIN = scale(0.5)
+
+const createShadowClanFord = (startIndex: number, t: number): { center: { x: number; z: number }; normal: { x: number; z: number } } => {
+  const start = SHADOWCLAN_STREAM_POINTS[startIndex]
+  const end = SHADOWCLAN_STREAM_POINTS[startIndex + 1]
+  const dx = end.x - start.x
+  const dz = end.z - start.z
+  const length = Math.max(Math.hypot(dx, dz), 0.0001)
+  return {
+    center: { x: start.x + dx * t, z: start.z + dz * t },
+    // Unit normal pointing to the north (+z) bank.
+    normal: { x: -dz / length, z: dx / length },
+  }
+}
+
+export const SHADOWCLAN_FORDS = [
+  createShadowClanFord(1, 0.18), // western mire ford
+  createShadowClanFord(3, 0.45), // pine ford north of camp
+  createShadowClanFord(5, 0.5), // carrion ford toward Carrionplace
+] as const
+
 const SHADOWCLAN_POOL_FEATURES = [
-  { id: 'camp-drinking-pool', center: { x: scale(9.5), z: scale(-1.5) }, radiusX: scale(3.2), radiusZ: scale(2.6), depth: 0.3 },
-  { id: 'mire-pool', center: { x: scale(-24.0), z: scale(11.0) }, radiusX: scale(3.4), radiusZ: scale(2.8), depth: 0.26 },
-  { id: 'blackwater-pool', center: { x: scale(-14.0), z: scale(-20.0) }, radiusX: scale(3.0), radiusZ: scale(2.5), depth: 0.26 },
-  { id: 'carrionplace-runoff', center: { x: scale(30.0), z: scale(23.0) }, radiusX: scale(3.0), radiusZ: scale(2.4), depth: 0.22 },
+  // A small seep on the floor of the camp hollow itself: the marsh is never far
+  // below the surface here, so the Clan can drink without leaving the brambles.
+  // The hollow floor sits lower than the outer marsh, so this pool has its own level.
+  { id: 'camp-seep-pool', center: { x: scale(1.5), z: scale(-2.6) }, radiusX: scale(1.9), radiusZ: scale(1.5), depth: 0.2, waterY: SHADOWCLAN_HOLLOW_WATER_SURFACE_Y },
+  { id: 'camp-drinking-pool', center: { x: scale(6.0), z: scale(-15.0) }, radiusX: scale(3.2), radiusZ: scale(2.6), depth: 0.3, waterY: SHADOWCLAN_INTERNAL_WATER_SURFACE_Y },
+  { id: 'mire-pool', center: { x: scale(-24.0), z: scale(7.5) }, radiusX: scale(3.4), radiusZ: scale(2.8), depth: 0.26, waterY: SHADOWCLAN_INTERNAL_WATER_SURFACE_Y },
+  { id: 'blackwater-pool', center: { x: scale(-14.0), z: scale(-20.0) }, radiusX: scale(3.0), radiusZ: scale(2.5), depth: 0.26, waterY: SHADOWCLAN_INTERNAL_WATER_SURFACE_Y },
+  { id: 'carrionplace-runoff', center: { x: scale(30.0), z: scale(23.0) }, radiusX: scale(3.0), radiusZ: scale(2.4), depth: 0.22, waterY: SHADOWCLAN_INTERNAL_WATER_SURFACE_Y },
 ] as const
 
 export const SHADOWCLAN_WATER_FEATURES: readonly TerrainWaterFeatureDescriptor[] = [
@@ -75,7 +108,7 @@ export const SHADOWCLAN_WATER_FEATURES: readonly TerrainWaterFeatureDescriptor[]
     bankHalfWidth: SHADOWCLAN_STREAM_HALF_WIDTH + scale(1.7),
     waterY: SHADOWCLAN_INTERNAL_WATER_SURFACE_Y + 0.03,
   },
-  ...SHADOWCLAN_POOL_FEATURES.map(({ id, center, radiusX, radiusZ }) => ({
+  ...SHADOWCLAN_POOL_FEATURES.map(({ id, center, radiusX, radiusZ, waterY }) => ({
     id,
     kind: 'pool' as const,
     center,
@@ -83,7 +116,7 @@ export const SHADOWCLAN_WATER_FEATURES: readonly TerrainWaterFeatureDescriptor[]
     radiusZ,
     bankRadiusX: radiusX + scale(1.1),
     bankRadiusZ: radiusZ + scale(0.95),
-    waterY: SHADOWCLAN_INTERNAL_WATER_SURFACE_Y + 0.03,
+    waterY: waterY + 0.03,
   })),
 ]
 
@@ -219,15 +252,40 @@ const getShadowClanPoolInfluence = (x: number, z: number, radiusX: number, radiu
   return inverseSmoothstep(distance)
 }
 
-const isPointInShadowClanInternalPool = (x: number, z: number): boolean =>
-  SHADOWCLAN_POOL_FEATURES.some(({ center, radiusX, radiusZ }) => {
+const findShadowClanPoolAt = (x: number, z: number): (typeof SHADOWCLAN_POOL_FEATURES)[number] | undefined =>
+  SHADOWCLAN_POOL_FEATURES.find(({ center, radiusX, radiusZ }) => {
     const dx = (x - center.x) / Math.max(radiusX, 0.0001)
     const dz = (z - center.z) / Math.max(radiusZ, 0.0001)
     return Math.hypot(dx, dz) <= 1
   })
 
-const isPointInShadowClanInternalStream = (x: number, z: number): boolean =>
-  getShadowClanClosestStreamProjection(x, z).distance <= SHADOWCLAN_STREAM_HALF_WIDTH
+const isPointInShadowClanInternalPool = (x: number, z: number): boolean => findShadowClanPoolAt(x, z) !== undefined
+
+const isStreamPointOnShadowClanFord = (streamPoint: Pick<Vector3Like, 'x' | 'z'>): boolean =>
+  SHADOWCLAN_FORDS.some((ford) => Math.hypot(streamPoint.x - ford.center.x, streamPoint.z - ford.center.z) <= SHADOWCLAN_FORD_HALF_LENGTH)
+
+const isPointInShadowClanInternalStream = (x: number, z: number): boolean => {
+  const projection = getShadowClanClosestStreamProjection(x, z)
+  return projection.distance <= SHADOWCLAN_STREAM_HALF_WIDTH && !isStreamPointOnShadowClanFord(projection.point)
+}
+
+const isPointOnShadowClanFord = (x: number, z: number): boolean => {
+  const projection = getShadowClanClosestStreamProjection(x, z)
+  return projection.distance <= SHADOWCLAN_STREAM_HALF_WIDTH + scale(0.4) && isStreamPointOnShadowClanFord(projection.point)
+}
+
+// -1 = south (camp) bank, 1 = north bank, 0 = in or right beside the channel.
+const getShadowClanStreamSide = (x: number, z: number): -1 | 0 | 1 => {
+  const projection = getShadowClanClosestStreamProjection(x, z)
+  if (projection.distance <= SHADOWCLAN_STREAM_HALF_WIDTH + scale(0.25)) {
+    return 0
+  }
+
+  const segmentX = projection.end.x - projection.start.x
+  const segmentZ = projection.end.z - projection.start.z
+  const cross = segmentX * (z - projection.point.z) - segmentZ * (x - projection.point.x)
+  return cross >= 0 ? 1 : -1
+}
 
 const isPointInShadowClanInternalWater = (x: number, z: number): boolean =>
   isPointInShadowClanInternalStream(x, z) || isPointInShadowClanInternalPool(x, z)
@@ -366,7 +424,10 @@ export const getShadowClanSurfaceHeight = (x: number, z: number): number => {
   surface = LAND_SURFACE_Y + (surface - LAND_SURFACE_Y) * edgeFade
 
   if (inInternalWater) {
-    surface = Math.min(surface, SHADOWCLAN_INTERNAL_WATER_SURFACE_Y)
+    surface = Math.min(surface, findShadowClanPoolAt(x, z)?.waterY ?? SHADOWCLAN_INTERNAL_WATER_SURFACE_Y)
+  } else if (isPointOnShadowClanFord(x, z)) {
+    // Packed gravel that stands just proud of the dark water.
+    surface = Math.max(surface, SHADOWCLAN_INTERNAL_WATER_SURFACE_Y + 0.16)
   }
 
   return clamp(surface, LAND_SURFACE_Y - 1.0, LAND_SURFACE_Y + 1.3)
@@ -444,7 +505,93 @@ export const clampShadowClanPointToPlayableArea = (x: number, z: number): { x: n
   }
 }
 
+const toGroundedWaypoint = (x: number, z: number): Vector3Like => {
+  const clamped = clampShadowClanPointToPlayableArea(x, z)
+  return { x: clamped.x, y: getShadowClanSurfaceHeight(clamped.x, clamped.z), z: clamped.z }
+}
+
+// Route stream crossings over the nearest useful ford instead of straight
+// through the channel.
+const getShadowClanFordWaypoint = (from: Vector3Like, to: Vector3Like): Vector3Like | null => {
+  const toSide = getShadowClanStreamSide(to.x, to.z)
+  if (toSide === 0) {
+    return null
+  }
+
+  const fromSide = getShadowClanStreamSide(from.x, from.z)
+  if (fromSide === toSide) {
+    return null
+  }
+
+  let bestFord: (typeof SHADOWCLAN_FORDS)[number] = SHADOWCLAN_FORDS[0]
+  let bestCost = Number.POSITIVE_INFINITY
+  for (const ford of SHADOWCLAN_FORDS) {
+    const cost = Math.hypot(from.x - ford.center.x, from.z - ford.center.z) + Math.hypot(to.x - ford.center.x, to.z - ford.center.z)
+    if (cost < bestCost) {
+      bestCost = cost
+      bestFord = ford
+    }
+  }
+
+  const fordDistance = Math.hypot(from.x - bestFord.center.x, from.z - bestFord.center.z)
+  if (fromSide === 0 && fordDistance > SHADOWCLAN_FORD_CAPTURE_RADIUS) {
+    // Already in the channel away from a ford (chasing a frog, say): just climb out.
+    return null
+  }
+
+  // Line up on the near bank first, then cross to the far-bank anchor.
+  const anchorSide = fordDistance <= SHADOWCLAN_FORD_CAPTURE_RADIUS ? toSide : fromSide
+  return toGroundedWaypoint(
+    bestFord.center.x + bestFord.normal.x * SHADOWCLAN_FORD_ANCHOR_OFFSET * anchorSide,
+    bestFord.center.z + bestFord.normal.z * SHADOWCLAN_FORD_ANCHOR_OFFSET * anchorSide,
+  )
+}
+
+// Steer around the black marsh pools instead of swimming straight across them.
+const getShadowClanPoolDetourWaypoint = (from: Vector3Like, to: Vector3Like): Vector3Like | null => {
+  for (const pool of SHADOWCLAN_POOL_FEATURES) {
+    const radiusX = pool.radiusX + SHADOWCLAN_POOL_AVOID_MARGIN
+    const radiusZ = pool.radiusZ + SHADOWCLAN_POOL_AVOID_MARGIN
+    const fromX = (from.x - pool.center.x) / radiusX
+    const fromZ = (from.z - pool.center.z) / radiusZ
+    const toX = (to.x - pool.center.x) / radiusX
+    const toZ = (to.z - pool.center.z) / radiusZ
+    if (Math.hypot(fromX, fromZ) <= 1 || Math.hypot(toX, toZ) <= 1) {
+      continue
+    }
+
+    const segmentX = toX - fromX
+    const segmentZ = toZ - fromZ
+    const lengthSquared = segmentX * segmentX + segmentZ * segmentZ
+    if (lengthSquared <= 0.0001) {
+      continue
+    }
+
+    const projection = clamp01(-(fromX * segmentX + fromZ * segmentZ) / lengthSquared)
+    const closestX = fromX + segmentX * projection
+    const closestZ = fromZ + segmentZ * projection
+    const closestDistance = Math.hypot(closestX, closestZ)
+    if (closestDistance >= 1) {
+      continue
+    }
+
+    const segmentLength = Math.sqrt(lengthSquared)
+    const outwardX = closestDistance > 0.02 ? closestX / closestDistance : -segmentZ / segmentLength
+    const outwardZ = closestDistance > 0.02 ? closestZ / closestDistance : segmentX / segmentLength
+    return toGroundedWaypoint(pool.center.x + outwardX * radiusX * 1.45, pool.center.z + outwardZ * radiusZ * 1.45)
+  }
+
+  return null
+}
+
 export const getShadowClanTraversalWaypoint = (from: Vector3Like, to: Vector3Like): Vector3Like | null => {
+  // Stream first (a ford may lie behind the hollow), then the thorn tunnel,
+  // and finally bend whichever leg is next around any pool lying across it.
+  const routeWaypoint = getShadowClanFordWaypoint(from, to) ?? getShadowClanHollowWaypoint(from, to)
+  return getShadowClanPoolDetourWaypoint(from, routeWaypoint ?? to) ?? routeWaypoint
+}
+
+const getShadowClanHollowWaypoint = (from: Vector3Like, to: Vector3Like): Vector3Like | null => {
   const fromInsideHollow = getHollowDistance(from.x, from.z) <= 1
   const toInsideHollow = getHollowDistance(to.x, to.z) <= 1
   if (fromInsideHollow === toInsideHollow) {
@@ -479,7 +626,45 @@ export const getShadowClanTraversalWaypoint = (from: Vector3Like, to: Vector3Lik
 
 export const shadowClanEdgeRadius = (angle: number, radius: number): number => {
   const modifier = 1 + Math.sin(angle * 2.3 - 0.42) * 0.05 + Math.cos(angle * 3.1 + 0.66) * 0.04 + Math.sin(angle * 5.8 - 0.94) * 0.02
-  return radius * clamp(modifier, 0.9, 1.12)
+  const directionX = Math.cos(angle)
+  const directionZ = Math.sin(angle)
+  const isUsable = (candidate: number): boolean => {
+    const probe = candidate + SHADOWCLAN_EDGE_INSET
+    return isInsideShadowClanTerritory(directionX * probe, directionZ * probe)
+  }
+
+  // The territory is a strip, not a disc: never report an edge beyond the
+  // Thunderpath / territory borders, or patrol legs aim at unreachable ground.
+  let edge = radius * clamp(modifier, 0.9, 1.12)
+  if (!isUsable(edge)) {
+    let low = 0
+    let high = edge
+    for (let iteration = 0; iteration < 14; iteration += 1) {
+      const middle = (low + high) * 0.5
+      if (isUsable(middle)) {
+        low = middle
+      } else {
+        high = middle
+      }
+    }
+    edge = low
+  }
+
+  // Keep patrol turning points out of the stream channel and the marsh pools.
+  for (let iteration = 0; iteration < 12 && edge > scale(6); iteration += 1) {
+    const x = directionX * edge
+    const z = directionZ * edge
+    const nearStream = getShadowClanClosestStreamProjection(x, z).distance <= SHADOWCLAN_STREAM_HALF_WIDTH + scale(1.2)
+    const nearPool = SHADOWCLAN_POOL_FEATURES.some(
+      ({ center, radiusX, radiusZ }) => Math.hypot((x - center.x) / (radiusX + scale(1.2)), (z - center.z) / (radiusZ + scale(1.2))) <= 1,
+    )
+    if (!nearStream && !nearPool) {
+      break
+    }
+    edge -= scale(1.1)
+  }
+
+  return edge
 }
 
 export const SHADOWCLAN_TERRAIN_LANDFORM: TerrainStripLandformDescriptor = {
@@ -487,6 +672,7 @@ export const SHADOWCLAN_TERRAIN_LANDFORM: TerrainStripLandformDescriptor = {
   minX: SHADOWCLAN_MIN_X,
   maxX: SHADOWCLAN_MAX_X,
   renderSouthShoreline: false,
+  surfaceColor: 0x5f6f4a,
   // The descriptor's "north" edge is the lower-z boundary (Thunderpath side)
   // and its "south" edge is the higher-z boundary (Carrionplace side).
   getSouthEdgeZ: getShadowClanNorthEdgeZ,

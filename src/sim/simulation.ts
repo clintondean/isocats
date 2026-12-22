@@ -1,5 +1,6 @@
 import { createClanStartingCats } from '../data/cats/clanStartingCats'
-import { createApprenticeNameProfile, createAutoKitNameProfile, createLeaderNameProfile, createWarriorNameProfile, normalizeKitNameInput } from '../data/cats/clanNameLifecycle'
+import { createApprenticeNameProfile, createAutoKitNameProfile, createCanonWarriorNameProfile, createLeaderNameProfile, createWarriorNameProfile, normalizeKitNameInput } from '../data/cats/clanNameLifecycle'
+import { getCatStrain, getIllnessDeathChancePerSecond, getRaidDeathChance } from './mortalityRisk'
 import { createGeneratedCat, linkGeneratedCatRelationships } from '../data/cats/generatedCats'
 import { createClanWarriorName } from '../data/cats/generatedNewcomerContent'
 import type { ClanContentProvider, NewcomerAdmissionRecord, WorldEventDefinition, WorldEventNotification } from '../data/clanContent/contract'
@@ -13,6 +14,7 @@ import {
   createMirroredSocialAction,
   chooseAutonomousAction,
   getHighestPriorityAutonomousNeedAction,
+  hasPressingAutonomousNeed,
   getLandPreyHuntProfile,
   getActionCooldown,
   getActionSoundProfile,
@@ -134,15 +136,19 @@ const CHASING_LAND_PREY_ACTIONS = new Set(LAND_PREY_ACTION_IDS)
 const CAT_COLLISION_RADIUS = 0.95
 const CAT_SOLID_OBJECT_RADIUS = 0.36
 const CAT_AVOIDANCE_RADIUS = 2.2
+const MAX_CROWD_AVOIDANCE_WEIGHT = 0.8
 const DEFAULT_ARRIVAL_DISTANCE = 0.7
 const CAT_TARGET_ARRIVAL_DISTANCE = CAT_COLLISION_RADIUS + 0.18
 const SURFACE_TRANSITION_SPEED = 9
-const DROWNING_FATIGUE_WINDOW_MS = 2200
+// Long enough that an exhausted cat wading a narrow stream reaches the far bank;
+// only a cat stranded in open water at full exhaustion goes under.
+const DROWNING_FATIGUE_WINDOW_MS = 12_000
 const STARVATION_WINDOW_MS = 9000
 const DEHYDRATION_WINDOW_MS = 7000
 const CRITICAL_NEED_THRESHOLD = 92
 const CRITICAL_NEED_RECOVERY_THRESHOLD = 84
 const CRITICAL_AUTONOMOUS_NEED_THRESHOLD = 90
+const SOCIAL_RESPONSE_NEED_CUTOFF = 68
 const CAT_TURN_SPEED = 10.5
 const CAT_SWIM_TURN_SPEED = 7.4
 const CAT_ACTION_TURN_SPEED = 8.2
@@ -154,7 +160,8 @@ const FROG_POOL_WANDER_BIAS_SWAY = 0.1
 const FROG_POOL_RETURN_BAND_SCALE = 0.88
 const FROG_CAMP_ROAM_RADIUS_RATIO = 0.94
 const SEASON_ORDER: SeasonName[] = ['newleaf', 'greenleaf', 'leaffall', 'leafbare']
-const VISUAL_SEASON_DURATION_MS = 420000
+// Each season lasts three moons, so a full turn of the seasons is twelve moons.
+const VISUAL_SEASON_DURATION_MS = 540_000
 const WORLD_EVENT_INITIAL_DELAY_MS = 35_000
 const WORLD_EVENT_MIN_DELAY_MS = 85_000
 const WORLD_EVENT_RANDOM_DELAY_MS = 70_000
@@ -162,11 +169,22 @@ const WORLD_EVENT_RECENT_COOLDOWN_MS = 6 * 60_000
 const LEGACY_NOTIFICATION_HISTORY_STORAGE_KEY = 'iso-cats:notification-history:v1'
 const NOTIFICATION_HISTORY_STORAGE_KEY_PREFIX = 'iso-cats:notification-history:v2:'
 const NEWCOMER_JOIN_DECISION_DURATION_MS = 60_000
+// Kits are not counted. Clans that start large may still take in a few strangers.
+const MIN_NEWCOMER_POPULATION_CAP = 16
+const NEWCOMER_ROOM_ABOVE_STARTING_ROSTER = 4
+const ELDER_RETIREMENT_AGE_MOONS = 120
+const OLD_AGE_ONSET_MOONS = 150
+const HARDSHIP_WARNING_COOLDOWN_MS = 8 * 60_000
+const RAT_BITE_INFECTION_CHANCE = 0.45
 const BIRTH_NAMING_DURATION_MS = 120_000
 const APPRENTICE_READINESS_THRESHOLD = 100
 const MAX_CAT_DECISION_DEBUG_ENTRIES = 320
 const CAT_MOVEMENT_STALL_THRESHOLD_MS = 1_800
 const CAT_MOVEMENT_PROGRESS_EPSILON = 0.035
+const CAT_TRAVEL_ANCHOR_RADIUS = 0.75
+const CAT_TRAVEL_STUCK_ABANDON_MS = 7_000
+const CAT_TRAVEL_MAX_DURATION_MS = 120_000
+const CAT_TRAVEL_ABANDON_COOLDOWN_MS = 30_000
 
 const APPRENTICE_READINESS_ACTIONS = new Map<string, number>([
   ['practice-pounce', 9],
@@ -180,7 +198,7 @@ const APPRENTICE_READINESS_ACTIONS = new Map<string, number>([
   ['comfort', 3],
 ])
 
-type PredatorEventKind = Extract<WorldEventKind, 'fox-raid' | 'badger-raid' | 'dog-raid'>
+type PredatorEventKind = Extract<WorldEventKind, 'fox-raid' | 'badger-raid' | 'dog-raid' | 'rat-attack'>
 type SicknessEventKind = Extract<WorldEventKind, 'whitecough-outbreak' | 'greencough-wave' | 'infected-wound-fever'>
 type RespiratorySicknessEventKind = Extract<WorldEventKind, 'whitecough-outbreak' | 'greencough-wave'>
 type PredatorAttackStyle = 'snap' | 'maul' | 'shake-throw'
@@ -285,6 +303,28 @@ const createPredatorRaidProfiles = (campRadius: number): Record<PredatorEventKin
     throwDurationMs: 120,
     throwDistance: campRadius * 2.88,
   },
+  // The "predator" is the centre of a whole pack: quick nips from many mouths, no throwing.
+  'rat-attack': {
+    entryDurationMs: 3_400,
+    circleDurationMs: 1_700,
+    ringRadius: campRadius * 0.17,
+    orbitSpeed: 0.7,
+    attackBeatMs: 620,
+    pounceDurationMs: 230,
+    catRecoverDurationMs: 240,
+    swayRadius: campRadius * 0.02,
+    pounceRadius: campRadius * 0.06,
+    recoverRadius: campRadius * 0.13,
+    pouncerCount: 4,
+    lungeDurationMs: 200,
+    lungeDistance: campRadius * 0.05,
+    predatorRecoverDurationMs: 200,
+    attackStyle: 'snap',
+    catchRadius: 0,
+    shakeDurationMs: 0,
+    throwDurationMs: 0,
+    throwDistance: 0,
+  },
 })
 
 const PREDATOR_RAID_FORMATION_RULES: Record<PredatorEventKind, PredatorRaidFormationRules> = {
@@ -324,9 +364,41 @@ const PREDATOR_RAID_FORMATION_RULES: Record<PredatorEventKind, PredatorRaidForma
     surroundRadiusScale: 1,
     collapseRadiusScale: 0.72,
   },
+  'rat-attack': {
+    enteringFormation: 'screen',
+    circlingFormation: 'screen',
+    fightingFormation: 'surround',
+    lowDefenderFormation: 'screen',
+    lowDefenderThreshold: 4,
+    collapseMinDefenders: 6,
+    screenArcFraction: 0.62,
+    screenRadiusScale: 1,
+    surroundRadiusScale: 1,
+    collapseRadiusScale: 0.8,
+  },
 }
 
 const createId = (): string => Math.random().toString(36).slice(2, 10)
+
+// Names already carried by authored cats in any clan. Newcomers who earn a warrior
+// name must never be handed one of these, whichever clan is being played.
+let reservedCanonCatNames: ReadonlySet<string> | null = null
+const getReservedCanonCatNames = (): ReadonlySet<string> => {
+  if (!reservedCanonCatNames) {
+    const names = new Set<string>()
+    for (const clanId of Object.keys(CLAN_CONTENT_REGISTRY) as SimulationClanId[]) {
+      try {
+        for (const cat of createClanStartingCats(clanId)) {
+          names.add(cat.name)
+        }
+      } catch {
+        // A clan without an authored roster simply reserves nothing.
+      }
+    }
+    reservedCanonCatNames = names
+  }
+  return reservedCanonCatNames
+}
 
 const randomWorldEventDelay = (): number => WORLD_EVENT_MIN_DELAY_MS + Math.random() * WORLD_EVENT_RANDOM_DELAY_MS
 
@@ -341,7 +413,8 @@ const isRespiratoryIllnessType = (illnessType: CatState['condition']['illnessTyp
 
 const isWoundFeverIllnessType = (illnessType: CatState['condition']['illnessType']): illnessType is 'fever' => illnessType === 'fever'
 
-const isPredatorEvent = (kind: WorldEventKind): kind is PredatorEventKind => kind === 'badger-raid' || kind === 'dog-raid' || kind === 'fox-raid'
+const isPredatorEvent = (kind: WorldEventKind): kind is PredatorEventKind =>
+  kind === 'badger-raid' || kind === 'dog-raid' || kind === 'fox-raid' || kind === 'rat-attack'
 
 const isNewcomerEvent = (kind: WorldEventKind): boolean => kind === 'outsider-visit' || kind === 'kittypet-join'
 
@@ -363,8 +436,12 @@ const getPredatorRaidFormationRadiusScale = (rules: PredatorRaidFormationRules, 
   }
 }
 
-const getPredatorRaidNoun = (kind: PredatorEventKind): 'fox' | 'badger' | 'dog' =>
-  kind === 'fox-raid' ? 'fox' : kind === 'badger-raid' ? 'badger' : 'dog'
+const getPredatorRaidNoun = (kind: PredatorEventKind): 'fox' | 'badger' | 'dog' | 'rat pack' =>
+  kind === 'fox-raid' ? 'fox' : kind === 'badger-raid' ? 'badger' : kind === 'rat-attack' ? 'rat pack' : 'dog'
+
+/** How cats talk about an attacker mid-sentence. Event labels are titles ("Fox in the Gorge") and read badly there. */
+const getRaidAttackerPhrase = (kind: WorldEventKind): string =>
+  kind === 'fox-raid' ? 'the fox' : kind === 'badger-raid' ? 'the badger' : kind === 'dog-raid' ? 'the dog' : 'the rats'
 
 const chooseWeightedWorldEvent = (definitions: WorldEventDefinition[]): WorldEventDefinition | null => {
   const totalWeight = definitions.reduce((sum, definition) => sum + definition.weight, 0)
@@ -469,6 +546,7 @@ const VALID_WORLD_EVENT_KINDS = new Set<WorldEventKind>([
   'badger-raid',
   'dog-raid',
   'fox-raid',
+  'rat-attack',
   'outsider-visit',
   'kittypet-join',
   'whitecough-outbreak',
@@ -722,21 +800,23 @@ function toPersistedClanSaveSummary(save: PersistedClanSaveEnvelope): PersistedC
   }
 }
 
-function persistClanSave(clanId: SimulationClanId, save: PersistedClanSaveEnvelope | null): void {
+function persistClanSave(clanId: SimulationClanId, save: PersistedClanSaveEnvelope | null): boolean {
   if (!canUseSaveStateStorage()) {
-    return
+    return false
   }
 
   try {
     const storageKey = getClanSaveStorageKey(clanId)
     if (!save) {
       window.localStorage.removeItem(storageKey)
-      return
+      return true
     }
 
     window.localStorage.setItem(storageKey, JSON.stringify(save))
+    return true
   } catch {
     // Storage failures should not interrupt simulation updates.
+    return false
   }
 }
 
@@ -863,6 +943,7 @@ export class Simulation {
   private readonly clanId: SimulationClanId
   private readonly content: ClanContentProvider
   private readonly campRadius: number
+  private readonly newcomerPopulationCap: number
   private readonly frogCampRoamRadius: number
   private readonly predatorRaidProfiles: Record<PredatorEventKind, PredatorRaidProfile>
   private readonly fallenMarkerAnchors: Vector3Like[]
@@ -885,17 +966,24 @@ export class Simulation {
   private readonly catDecisionDebugLog: CatDecisionDebugEntry[] = []
   private readonly catMovementDebugState = new Map<string, CatMovementDebugState>()
   private catDecisionDebugSequence = 0
+  private readonly catTravelWatch = new Map<string, { actionInstanceId: string; anchorX: number; anchorZ: number; anchoredMs: number; totalMs: number }>()
   private nextWorldEventMs = WORLD_EVENT_INITIAL_DELAY_MS
   private generatedCatIndex = 0
   private simulationSpeedMultiplier: SimulationSpeedMultiplier = DEFAULT_SIMULATION_SPEED_MULTIPLIER
   private herbLowWarningActive = false
   private mossLowWarningActive = false
+  private msUntilNextHerbWarning = 0
+  private msUntilNextMossWarning = 0
 
   public constructor(clanId: SimulationClanId, initialState?: PersistedSimulationState | null) {
     this.world = getClanWorldProvider(clanId)
     this.clanId = clanId
     this.content = getClanContentProvider(clanId)
     this.campRadius = this.world.layout.campRadius
+    this.newcomerPopulationCap = Math.max(
+      MIN_NEWCOMER_POPULATION_CAP,
+      createClanStartingCats(clanId).filter((cat) => cat.role !== 'kit').length + NEWCOMER_ROOM_ABOVE_STARTING_ROSTER,
+    )
     this.frogCampRoamRadius = this.campRadius * FROG_CAMP_ROAM_RADIUS_RATIO
     this.predatorRaidProfiles = createPredatorRaidProfiles(this.campRadius)
     this.fallenMarkerAnchors = this.world.layout.createFallenMarkerAnchors()
@@ -905,6 +993,12 @@ export class Simulation {
       this.resources = snapshot.resources
       this.cats = snapshot.cats
       this.objects = snapshot.objects
+      // Den looks come from the current layout, so older saves pick up newer artwork.
+      const authoredObjects = new Map(this.world.layout.createCampObjects().map((object) => [object.id, object]))
+      for (const object of this.objects) {
+        object.denStyle = authoredObjects.get(object.id)?.denStyle
+        object.rockVariant = authoredObjects.get(object.id)?.rockVariant
+      }
       this.prey = snapshot.prey
       this.fallenMarkers.push(...snapshot.fallenMarkers)
       this.pendingBirthNamingPrompts = snapshot.birthNamingPrompts
@@ -1203,6 +1297,66 @@ export class Simulation {
     return `${action.actionId}:${action.phase}:${targetKey}`
   }
 
+  /**
+   * Travel watchdog. A cat that stays in the moving phase without leaving a small
+   * anchor circle (or that travels for an implausibly long time) has an unreachable
+   * target. Returns true when the action was abandoned so the cat can re-plan
+   * instead of pacing against terrain until it starves or dehydrates.
+   */
+  private abandonActionIfTravelStuck(cat: CatState, action: ActionInstance, deltaMs: number): boolean {
+    const watch = this.catTravelWatch.get(cat.id)
+    if (!watch || watch.actionInstanceId !== action.id) {
+      this.catTravelWatch.set(cat.id, {
+        actionInstanceId: action.id,
+        anchorX: cat.position.x,
+        anchorZ: cat.position.z,
+        anchoredMs: 0,
+        totalMs: 0,
+      })
+      return false
+    }
+
+    watch.totalMs += deltaMs
+    if (Math.hypot(cat.position.x - watch.anchorX, cat.position.z - watch.anchorZ) > CAT_TRAVEL_ANCHOR_RADIUS) {
+      watch.anchorX = cat.position.x
+      watch.anchorZ = cat.position.z
+      watch.anchoredMs = 0
+    } else {
+      watch.anchoredMs += deltaMs
+    }
+
+    if (watch.anchoredMs < CAT_TRAVEL_STUCK_ABANDON_MS && watch.totalMs < CAT_TRAVEL_MAX_DURATION_MS) {
+      return false
+    }
+
+    const destinationLabel = action.targetLabel ?? action.label
+    const thought = `${cat.name} cannot find a way to ${destinationLabel} and gives up for now.`
+    this.recordCatDecisionDebug(cat, 'cancelled-action', thought, {
+      actionId: action.actionId,
+      phase: action.phase,
+      source: action.source,
+      targetType: action.targetType,
+      targetId: action.targetId ?? null,
+      targetLabel: action.targetLabel ?? null,
+    })
+    if (action.targetType === 'prey' && action.targetId) {
+      const prey = this.prey.find((entry) => entry.id === action.targetId)
+      if (prey && prey.reaction.sourceCatId === cat.id) {
+        clearPreyReaction(prey)
+      }
+    }
+    cat.lastActionId = action.actionId
+    cat.cooldowns[action.actionId] = Math.max(getActionCooldown(action.actionId), CAT_TRAVEL_ABANDON_COOLDOWN_MS)
+    cat.currentAction = null
+    cat.recentThought = thought
+    this.catTravelWatch.delete(cat.id)
+    this.resetCatMovementDebugState(cat.id)
+    if (cat.queue.length === 0) {
+      cat.autonomyMode = 'autonomous'
+    }
+    return true
+  }
+
   private resetCatMovementDebugState(catId: string): void {
     this.catMovementDebugState.delete(catId)
   }
@@ -1463,11 +1617,17 @@ export class Simulation {
     }
   }
 
-  private tickCampHardshipWarnings(): void {
-    const herbLow = this.resources.herbs <= 4
-    const mossLow = this.resources.moss <= 3
+  private tickCampHardshipWarnings(deltaMs: number): void {
+    this.msUntilNextHerbWarning = Math.max(0, this.msUntilNextHerbWarning - deltaMs)
+    this.msUntilNextMossWarning = Math.max(0, this.msUntilNextMossWarning - deltaMs)
 
-    if (herbLow && !this.herbLowWarningActive) {
+    // Hysteresis: once warned, stores must recover clearly before the warning can
+    // fire again, otherwise a pile hovering at the threshold alerts every few seconds.
+    const herbLow = this.resources.herbs <= (this.herbLowWarningActive ? 8 : 4)
+    const mossLow = this.resources.moss <= (this.mossLowWarningActive ? 8 : 3)
+
+    if (herbLow && !this.herbLowWarningActive && this.msUntilNextHerbWarning === 0) {
+      this.msUntilNextHerbWarning = HARDSHIP_WARNING_COOLDOWN_MS
       const notification = this.content.events.createHerbLowAlert(this.resources.herbs)
       this.emitMajorEvent(notification.tone, {
         kind: notification.kind,
@@ -1475,7 +1635,8 @@ export class Simulation {
         message: notification.message,
       })
     }
-    if (mossLow && !this.mossLowWarningActive) {
+    if (mossLow && !this.mossLowWarningActive && this.msUntilNextMossWarning === 0) {
+      this.msUntilNextMossWarning = HARDSHIP_WARNING_COOLDOWN_MS
       const notification = this.content.events.createMossLowAlert(this.resources.moss)
       this.emitMajorEvent(notification.tone, {
         kind: notification.kind,
@@ -1510,7 +1671,9 @@ export class Simulation {
       },
     }
 
-    persistClanSave(this.clanId, save)
+    if (!persistClanSave(this.clanId, save)) {
+      return { ok: false, message: `${this.content.clanName} could not be saved: browser storage is full or blocked.` }
+    }
     persistNotificationHistory(this.clanId, this.notificationHistory)
     return { ok: true, message: `${this.content.clanName} was saved.` }
   }
@@ -1537,6 +1700,8 @@ export class Simulation {
     for (let step = 0; step < wholeMoons; step += 1) {
       this.tickLifecycle(GAMEPLAY_MOON_DURATION_MS)
     }
+    this.seasonElapsedMs += wholeMoons * GAMEPLAY_MOON_DURATION_MS
+    this.currentSeason = SEASON_ORDER[Math.floor(this.seasonElapsedMs / VISUAL_SEASON_DURATION_MS) % SEASON_ORDER.length]
 
     const newKits = Math.max(0, this.cats.length - catCountBefore)
     const newPrompts = Math.max(0, this.pendingBirthNamingPrompts.length - promptCountBefore)
@@ -1602,6 +1767,7 @@ export class Simulation {
     maleRelationship.tension = Math.min(maleRelationship.tension, 18)
     femaleRelationship.tags = Array.from(new Set([...femaleRelationship.tags, 'mate']))
     maleRelationship.tags = Array.from(new Set([...maleRelationship.tags, 'mate']))
+    this.settleExpectingQueens()
     female.recentThought = `${female.name} is hurrying to the nursery for a test litter.`
     male.recentThought = `${male.name} keeps glancing toward the nursery while test mode forces a litter.`
 
@@ -2332,7 +2498,7 @@ export class Simulation {
         continue
       }
 
-      const generatedName = createAutoKitNameProfile(kit, takenNames)
+      const generatedName = createAutoKitNameProfile(kit, new Set([...takenNames, ...getReservedCanonCatNames()]), this.content.naming.warriorNames)
       this.applyKitName(kit, generatedName, 'auto')
       takenNames.add(kit.name)
     }
@@ -2365,6 +2531,14 @@ export class Simulation {
   }
 
   private chooseApprenticeMentor(apprentice: CatState): CatState | null {
+    const currentApprenticeCounts = new Map<string, number>()
+    for (const cat of this.cats) {
+      const mentorId = cat.lifecycle.mentorId
+      if (cat.id !== apprentice.id && cat.lifeState === 'living' && cat.role === 'apprentice' && mentorId) {
+        currentApprenticeCounts.set(mentorId, (currentApprenticeCounts.get(mentorId) ?? 0) + 1)
+      }
+    }
+
     const mentorCandidates = this.cats
       .filter(
         (cat) =>
@@ -2376,9 +2550,14 @@ export class Simulation {
           cat.id !== apprentice.family.fatherId,
       )
       .sort((left, right) => {
-        const leftScore = (left.role === 'leader' ? 28 : left.role === 'deputy' ? 22 : 16) + left.traits.dutifulness * 0.1 + left.skills.hunting * 0.08
-        const rightScore = (right.role === 'leader' ? 28 : right.role === 'deputy' ? 22 : 16) + right.traits.dutifulness * 0.1 + right.skills.hunting * 0.08
-        return rightScore - leftScore
+        // A mentor takes one apprentice at a time; littermates are shared out across
+        // the Clan, and only doubled up when there are more apprentices than mentors.
+        const scoreMentor = (candidate: CatState): number =>
+          (candidate.role === 'leader' ? 12 : candidate.role === 'deputy' ? 18 : 16) +
+          candidate.traits.dutifulness * 0.1 +
+          candidate.skills.hunting * 0.08 -
+          (currentApprenticeCounts.get(candidate.id) ?? 0) * 100
+        return scoreMentor(right) - scoreMentor(left)
       })
 
     return mentorCandidates[0] ?? null
@@ -2393,6 +2572,11 @@ export class Simulation {
   }
 
   private chooseDeputySuccessor(excludedCatIds: string[] = []): CatState | null {
+    // A queen raising kits is only asked to lead when no warrior is left to do it.
+    return this.findDeputySuccessor(excludedCatIds, false) ?? this.findDeputySuccessor(excludedCatIds, true)
+  }
+
+  private findDeputySuccessor(excludedCatIds: string[], includeQueens: boolean): CatState | null {
     const excluded = new Set(excludedCatIds)
 
     const candidates = this.cats
@@ -2403,6 +2587,8 @@ export class Simulation {
           cat.role !== 'leader' &&
           cat.role !== 'deputy' &&
           cat.role !== 'medicine-cat' &&
+          cat.role !== 'elder' &&
+          (includeQueens || cat.role !== 'queen') &&
           !excluded.has(cat.id),
       )
       .sort((left, right) => {
@@ -2499,11 +2685,81 @@ export class Simulation {
     }
   }
 
+  /** An expecting warrior moves into the nursery and is a queen until her kits are apprenticed. */
+  private settleExpectingQueens(): void {
+    for (const cat of this.cats) {
+      if (cat.lifeState !== 'living' || cat.role !== 'warrior' || !cat.lifecycle.pregnancy) {
+        continue
+      }
+      this.makeQueen(cat, `${cat.name} is expecting kits and moves into the nursery. The Clan will hunt for her until they are apprenticed.`)
+    }
+  }
+
+  private isNursingOrExpecting(cat: CatState): boolean {
+    return (
+      Boolean(cat.lifecycle.pregnancy) ||
+      this.cats.some((kit) => kit.lifeState === 'living' && kit.role === 'kit' && kit.family.motherId === cat.id)
+    )
+  }
+
+  private makeQueen(cat: CatState, message: string): void {
+    cat.role = 'queen'
+    cat.ageLabel = 'queen'
+    cat.homeObjectId = this.findNurseryNestId() ?? cat.homeObjectId
+    cat.queue = cat.queue.filter((action) => action.category !== 'prey')
+    this.emitMajorEvent('story', { kind: 'birth', title: `${cat.name} becomes a queen`, message, catId: cat.id })
+  }
+
+  /**
+   * Called when a kit leaves the nursery (apprenticed or lost). Its mother goes back to
+   * warrior duties once no kit of hers is left there. Queens who never had kits in this
+   * camp are never passed in here, so they stay on in the nursery for good.
+   */
+  private returnQueenToDuties(kit: CatState): void {
+    const mother = kit.family.motherId ? this.getCat(kit.family.motherId) : undefined
+    if (!mother || mother.lifeState !== 'living' || mother.role !== 'queen' || mother.lifecycle.pregnancy) {
+      return
+    }
+
+    const stillNursing = this.cats.some(
+      (cat) => cat.id !== kit.id && cat.lifeState === 'living' && cat.role === 'kit' && cat.family.motherId === mother.id,
+    )
+    if (stillNursing) {
+      return
+    }
+
+    mother.role = 'warrior'
+    mother.ageLabel = 'warrior'
+    mother.homeObjectId =
+      this.cats.find((cat) => cat.lifeState === 'living' && cat.role === 'warrior' && cat.id !== mother.id && cat.homeObjectId)?.homeObjectId ??
+      mother.homeObjectId
+    mother.recentThought = `${mother.name} is ready to hunt for the Clan again.`
+    this.emitMajorEvent('story', {
+      kind: 'succession',
+      title: `${mother.name} returns to warrior duties`,
+      message: `With no kits left to nurse, ${mother.name} leaves the nursery and rejoins the patrols.`,
+      catId: mother.id,
+    })
+  }
+
   private performApprenticeCeremony(cat: CatState): boolean {
     const leader = this.findCeremonyLeader()
     const mentor = this.chooseApprenticeMentor(cat)
     if (!leader || !mentor) {
       return false
+    }
+
+    // A kit must have a name before the leader can give it an apprentice name.
+    if (cat.name.startsWith('Unnamed')) {
+      const pendingPrompt = this.pendingBirthNamingPrompts.find((prompt) => prompt.kitIds.includes(cat.id))
+      if (pendingPrompt) {
+        this.autoNameBirthPrompt(pendingPrompt)
+        this.pendingBirthNamingPrompts = this.pendingBirthNamingPrompts.filter((prompt) => prompt.kitIds.length > 0)
+      }
+      if (cat.name.startsWith('Unnamed')) {
+        const takenNames = new Set([...this.cats.map((clanmate) => clanmate.name), ...getReservedCanonCatNames()])
+        this.applyKitName(cat, createAutoKitNameProfile(cat, takenNames, this.content.naming.warriorNames), 'auto')
+      }
     }
 
     setCatNameProfile(cat, createApprenticeNameProfile(cat))
@@ -2527,6 +2783,7 @@ export class Simulation {
       catId: cat.id,
       relatedCatIds: [mentor.id, leader.id],
     })
+    this.returnQueenToDuties(cat)
 
     return true
   }
@@ -2537,10 +2794,38 @@ export class Simulation {
       return false
     }
 
-    const existingNames = this.cats.filter((candidate) => candidate.id !== cat.id).map((candidate) => candidate.name)
-    setCatNameProfile(cat, createWarriorNameProfile(cat, existingNames))
-    cat.role = 'warrior'
+    const existingNames = [
+      ...this.cats.filter((candidate) => candidate.id !== cat.id).map((candidate) => candidate.name),
+      ...getReservedCanonCatNames(),
+    ]
+    // Book apprentices grow into their book names; everyone else gets a generated one.
+    const canonName = this.content.naming.canonWarriorNames?.[cat.name]
+    const canonNameIsFree = canonName !== undefined && !this.cats.some((candidate) => candidate.id !== cat.id && candidate.name === canonName)
+    const generatedProfile = createWarriorNameProfile(
+      cat,
+      existingNames,
+      this.content.naming.warriorNames,
+      this.cats.filter((candidate) => candidate.id !== cat.id && candidate.lifeState === 'living').map((candidate) => candidate.name),
+    )
+    const trainedInMedicine = this.isMedicineSupportCat(cat)
+    setCatNameProfile(cat, canonNameIsFree ? createCanonWarriorNameProfile(cat, canonName) : generatedProfile)
     cat.lifecycle.pendingCeremony = null
+    if (trainedInMedicine) {
+      cat.role = 'medicine-cat'
+      this.refreshKitNarrative(cat)
+      cat.ageLabel = 'medicine cat'
+      cat.recentThought = `${cat.name} is a full medicine cat now, and knows every shelf of the herb store.`
+      this.emitMajorEvent('story', {
+        kind: 'joining',
+        title: `${cat.name} becomes a medicine cat`,
+        message: `Their training done, ${cat.name} receives a full name and will care for ${this.content.clanName}'s sick and wounded.`,
+        catId: cat.id,
+        relatedCatIds: cat.lifecycle.mentorId ? [cat.lifecycle.mentorId] : [],
+      })
+      return true
+    }
+
+    cat.role = 'warrior'
     this.refreshKitNarrative(cat)
     cat.recentThought = this.content.narrative.createWarriorCeremonyThought(leader.name, cat.name)
 
@@ -2788,7 +3073,7 @@ export class Simulation {
     const origin = cat.origin === 'kittypet' ? 'kittypet' : 'outsider'
     const newName = createClanWarriorName(
       cat,
-      this.cats.filter((clanmate) => clanmate.id !== cat.id).map((clanmate) => clanmate.name),
+      [...this.cats.filter((clanmate) => clanmate.id !== cat.id).map((clanmate) => clanmate.name), ...getReservedCanonCatNames()],
       this.content.naming.warriorNames,
     )
     const ceremonySpeaker = this.findNewcomerCeremonySpeaker(origin)
@@ -2873,6 +3158,28 @@ export class Simulation {
         }
       }
 
+      if ((cat.role === 'warrior' || (cat.role === 'queen' && !this.isNursingOrExpecting(cat))) && cat.lifecycle.moonAge >= ELDER_RETIREMENT_AGE_MOONS) {
+        cat.role = 'elder'
+        cat.ageLabel = 'elder'
+        cat.queue = []
+        cat.recentThought = `${cat.name} has earned a place in the elders' den.`
+        this.emitMajorEvent('story', {
+          kind: 'succession',
+          title: `${cat.name} joins the elders`,
+          message: `After many seasons of service, ${cat.name} retires from warrior duties. ${this.content.clanName} will hunt for them now.`,
+          catId: cat.id,
+        })
+      }
+
+      // Very old cats eventually die peacefully; the chance climbs moon by moon.
+      if (cat.lifecycle.moonAge >= OLD_AGE_ONSET_MOONS) {
+        const chancePerMoon = 0.03 + (cat.lifecycle.moonAge - OLD_AGE_ONSET_MOONS) * 0.004
+        if (Math.random() < Math.min(0.9, chancePerMoon * deltaMoons)) {
+          this.markCatAsFallen(cat, 'old-age', `${cat.name} dies peacefully in their nest after a long life.`)
+          continue
+        }
+      }
+
       if (cat.role === 'kit') {
         this.refreshKitNarrative(cat)
       } else if (cat.role === 'apprentice') {
@@ -2884,6 +3191,7 @@ export class Simulation {
       }
     }
 
+    this.settleExpectingQueens()
     this.resolveDuePregnancies()
     this.resolvePendingCeremonies()
   }
@@ -3022,7 +3330,10 @@ export class Simulation {
 
     const scored = livingCats
       .map((cat) => ({ cat, score: scoreCat(cat) }))
-      .filter(({ cat, score }) => kind !== 'infected-wound-fever' || score > 18 || cat.condition.illnessType === 'fever')
+      .filter(
+        ({ cat, score }) =>
+          kind !== 'infected-wound-fever' || cat.condition.illnessType === 'fever' || (cat.condition.injury > 0 && score > 18),
+      )
       .sort((left, right) => right.score - left.score)
 
     const targetCount =
@@ -3134,6 +3445,7 @@ export class Simulation {
       case 'badger-raid':
       case 'dog-raid':
       case 'fox-raid':
+      case 'rat-attack':
         this.resolvePredatorRaid(event)
         this.clearPredatorDefenseActions(event)
         return
@@ -3162,8 +3474,17 @@ export class Simulation {
         return true
       }
 
+      if (isNewcomerEvent(definition.kind)) {
+        // A camp only has so many nests and so much prey: strangers stop being
+        // considered once the clan is already crowded.
+        const livingCount = this.cats.filter((cat) => cat.lifeState === 'living' && cat.role !== 'kit').length
+        if (livingCount >= this.newcomerPopulationCap) {
+          return false
+        }
+      }
+
       if (definition.kind === 'kittypet-join') {
-        return this.cats.filter((cat) => cat.origin === 'kittypet').length < 3
+        return this.cats.filter((cat) => cat.origin === 'kittypet' && cat.lifeState === 'living').length < 3
       }
 
       return true
@@ -3358,7 +3679,7 @@ export class Simulation {
       id: createId(),
       actionId: 'defend-camp',
       label: 'Defend Camp',
-      summary: `${cat.name} rushes to defend ${this.content.clanName} from ${event.label.toLowerCase()}`,
+      summary: `${cat.name} rushes to defend ${this.content.clanName} from ${getRaidAttackerPhrase(event.kind)}`,
       category: 'environment',
       source: 'ai',
       targetType: 'point',
@@ -3378,7 +3699,7 @@ export class Simulation {
         id: createId(),
         actionId: 'inspect-medicine-den',
         label: 'Seek Medicine Den',
-        summary: `${cat.name} hangs back near the medicine den while ${event.label.toLowerCase()} rages.`,
+        summary: `${cat.name} hangs back near the medicine den while the others face ${getRaidAttackerPhrase(event.kind)}.`,
         category: 'environment',
         source: 'ai',
         targetType: 'object',
@@ -3395,7 +3716,7 @@ export class Simulation {
       id: createId(),
       actionId: 'watch-camp',
       label: 'Hang Back',
-      summary: `${cat.name} hangs back from ${event.label.toLowerCase()} and watches for injured Clanmates.`,
+      summary: `${cat.name} hangs back from ${getRaidAttackerPhrase(event.kind)} and watches for injured Clanmates.`,
       category: 'environment',
       source: 'ai',
       targetType: 'point',
@@ -3427,7 +3748,19 @@ export class Simulation {
 
   private getPredatorDefenseCatIds(): string[] {
     return this.cats
-      .filter((cat) => cat.lifeState === 'living' && !this.isMedicineSupportCat(cat))
+      .filter(
+        (cat) =>
+          cat.lifeState === 'living' &&
+          !this.isMedicineSupportCat(cat) &&
+          // Kits, apprentices, queens and elders are kept back from predators, and a cat on the
+          // edge of collapse from thirst or hunger is in no state to fight.
+          cat.role !== 'kit' &&
+          cat.role !== 'apprentice' &&
+          cat.role !== 'elder' &&
+          cat.role !== 'queen' &&
+          cat.needs.thirst < CRITICAL_AUTONOMOUS_NEED_THRESHOLD &&
+          cat.needs.hunger < CRITICAL_AUTONOMOUS_NEED_THRESHOLD,
+      )
       .map((cat) => cat.id)
   }
 
@@ -3469,12 +3802,15 @@ export class Simulation {
     alignmentAngle = WALK_ALIGNMENT_ANGLE,
   ): boolean {
     const clampedTarget = this.clampPointToPlayableArea(targetPosition.x, targetPosition.z)
-    const dx = clampedTarget.x - cat.position.x
-    const dz = clampedTarget.z - cat.position.z
-    const distance = Math.hypot(dx, dz)
-    if (distance < arrivalDistance) {
+    if (Math.hypot(clampedTarget.x - cat.position.x, clampedTarget.z - cat.position.z) < arrivalDistance) {
       return true
     }
+
+    // Defenders outside camp come back through its entrances, not through its walls.
+    const steerTarget = this.world.terrain.getTraversalWaypoint?.(cat.position, { x: clampedTarget.x, y: 0, z: clampedTarget.z }) ?? clampedTarget
+    const dx = steerTarget.x - cat.position.x
+    const dz = steerTarget.z - cat.position.z
+    const distance = Math.max(0.0001, Math.hypot(dx, dz))
 
     const swimming = this.isCatSwimming(cat)
     const baseSpeed = Math.max(1.2, 2.8 - cat.needs.fatigue * 0.015 - cat.condition.injury * 0.01) * getPermanentMobilityScale(cat)
@@ -3488,9 +3824,9 @@ export class Simulation {
         category: 'environment',
         targetType: 'point',
         targetPosition: {
-          x: clampedTarget.x,
-          y: this.getSurfaceHeight(clampedTarget.x, clampedTarget.z),
-          z: clampedTarget.z,
+          x: steerTarget.x,
+          y: this.getSurfaceHeight(steerTarget.x, steerTarget.z),
+          z: steerTarget.z,
         },
         durationMs: 0,
         score: 0,
@@ -3866,7 +4202,7 @@ export class Simulation {
       }
 
       if (!defenderCatIds.has(cat.id)) {
-        if (cat.currentAction?.actionId === 'inspect-medicine-den') {
+        if (cat.currentAction?.actionId === 'inspect-medicine-den' || this.isProtectedCriticalNeedAction(cat, cat.currentAction)) {
           continue
         }
 
@@ -3894,15 +4230,20 @@ export class Simulation {
 
       cat.needs.stress = clampMeter(cat.needs.stress + scale * (event.severity === 'severe' ? 0.2 : 0.13))
       cat.needs.fatigue = clampMeter(cat.needs.fatigue + scale * (event.severity === 'severe' ? 0.24 : 0.17))
-      cat.recentThought = `${cat.name} fights to drive off ${event.label.toLowerCase()}.`
+      cat.recentThought = `${cat.name} fights to drive off ${getRaidAttackerPhrase(event.kind)}.`
     }
   }
 
   private resolvePredatorRaid(event: ActiveWorldEvent): void {
     let injuredCount = 0
     let fallenCount = 0
-    const baseInjuryChance = event.kind === 'fox-raid' ? 0.22 : event.kind === 'dog-raid' ? 0.38 : 0.42
-    const baseDeathChance = event.kind === 'fox-raid' ? 0.004 : event.kind === 'dog-raid' ? 0.022 : 0.028
+    if (!isPredatorEvent(event.kind)) {
+      return
+    }
+
+    const raidKind = event.kind
+    const isRatAttack = raidKind === 'rat-attack'
+    const baseInjuryChance = raidKind === 'fox-raid' ? 0.22 : isRatAttack ? 0.34 : raidKind === 'dog-raid' ? 0.38 : 0.42
 
     for (const catId of event.participantIds) {
       const cat = this.getCat(catId)
@@ -3910,6 +4251,8 @@ export class Simulation {
         continue
       }
 
+      // Read before this raid's wounds land: what matters is the shape the cat was in when it fought.
+      const strain = getCatStrain(cat)
       const courageRisk = (cat.traits.boldness + cat.traits.aggression) * 0.0011
       const skillProtection = cat.skills.hunting * 0.0015 + cat.traits.patience * 0.0006
       const vulnerability = cat.needs.fatigue * 0.0012 + cat.condition.injury * 0.002 + cat.condition.illness * 0.0014
@@ -3917,21 +4260,25 @@ export class Simulation {
 
       if (Math.random() < injuryChance) {
         injuredCount += 1
-        const injuryGain = event.kind === 'fox-raid' ? 16 + Math.random() * 18 : 24 + Math.random() * 30
+        const injuryGain = raidKind === 'fox-raid' || isRatAttack ? 16 + Math.random() * 18 : 24 + Math.random() * 30
         cat.condition.injury = clampMeter(cat.condition.injury + injuryGain)
         cat.condition.injuryType = injuryGain > 28 ? 'sprain' : 'claw-nick'
         cat.condition.diagnosed = false
         cat.needs.stress = clampMeter(cat.needs.stress + 14)
-        cat.recentThought = this.content.events.predatorRaidInjuryThought(cat.name, event.label)
+        cat.recentThought = this.content.events.predatorRaidInjuryThought(cat.name, getRaidAttackerPhrase(event.kind))
+        // Rat bites fester: a bitten cat may run a wound fever unless it is treated.
+        if (isRatAttack && cat.condition.illnessType === null && Math.random() < RAT_BITE_INFECTION_CHANCE) {
+          cat.condition.illnessType = 'fever'
+          cat.condition.illness = clampMeter(Math.max(cat.condition.illness, 18 + Math.random() * 10))
+        }
       } else {
         cat.needs.stress = clampMeter(cat.needs.stress + 6)
-        cat.recentThought = this.content.events.predatorRaidDefenseThought(cat.name, event.label)
+        cat.recentThought = this.content.events.predatorRaidDefenseThought(cat.name, getRaidAttackerPhrase(event.kind))
       }
 
-      const deathChance = Math.max(0, baseDeathChance + Math.max(0, cat.condition.injury - 70) * 0.0009 + Math.max(0, cat.needs.fatigue - 82) * 0.0007)
-      if (event.severity === 'severe' && Math.random() < deathChance) {
+      if (Math.random() < getRaidDeathChance(raidKind, strain)) {
         fallenCount += 1
-        this.markCatAsFallen(cat, 'injury', this.content.events.predatorRaidDeathThought(cat.name, event.label))
+        this.markCatAsFallen(cat, 'injury', this.content.events.predatorRaidDeathThought(cat.name, getRaidAttackerPhrase(event.kind)))
       }
     }
 
@@ -3995,6 +4342,10 @@ export class Simulation {
       message: `${cat.name} is carried in memory to StarClan. A vigil marker now stands in camp.`,
       catId: cat.id,
     })
+
+    if (fallenRole === 'kit') {
+      this.returnQueenToDuties(cat)
+    }
 
     if (fallenRole === 'leader' || fallenRole === 'deputy' || fallenRole === 'medicine-cat') {
       this.resolveRoleVacancy({ ...cat, role: fallenRole })
@@ -4149,7 +4500,7 @@ export class Simulation {
     }
 
     this.tickContagion(deltaMs)
-    this.tickCampHardshipWarnings()
+    this.tickCampHardshipWarnings(effectiveDeltaMs)
     this.resolveCatSpacing()
 
     for (const cat of this.cats) {
@@ -4197,7 +4548,8 @@ export class Simulation {
       return { ok: false, message: `${cat.name} cannot respond.` }
     }
 
-    if (cat.queue.length >= MAX_QUEUED_ACTIONS) {
+    // Only the player's own orders count: errands a cat lined up for itself give way below.
+    if (cat.queue.filter((action) => action.source === 'player').length >= MAX_QUEUED_ACTIONS) {
       return { ok: false, message: `${cat.name}'s queue is full.` }
     }
 
@@ -4226,6 +4578,7 @@ export class Simulation {
       }
     }
 
+    cat.queue = cat.queue.filter((action) => action.source === 'player')
     cat.autonomyMode = 'guided'
     this.lastPlayerCommandAt.set(cat.id, performance.now())
 
@@ -4326,7 +4679,7 @@ export class Simulation {
   }
 
   private applyAutonomousNeedUrgency(cat: CatState, snapshot: SimulationSnapshot): void {
-    if (this.isPlayerDirected(cat)) {
+    if (this.isPlayerDirected(cat) || !hasPressingAutonomousNeed(cat)) {
       return
     }
 
@@ -4336,6 +4689,12 @@ export class Simulation {
     }
 
     if (cat.currentAction && isActionAddressingAutonomousNeed(cat.currentAction.actionId, urgentNeed.needId)) {
+      return
+    }
+
+    // Two critical needs score almost alike; without this guard each cancels the
+    // other's errand before it finishes and the cat thrashes between them until it dies.
+    if (this.isProtectedCriticalNeedAction(cat, cat.currentAction)) {
       return
     }
 
@@ -4451,6 +4810,16 @@ export class Simulation {
 
     const targetCat = this.getCat(option.targetId)
     if (!targetCat || targetCat.id === initiator.id || targetCat.lifeState !== 'living') {
+      return
+    }
+
+    // A parched, starving or exhausted cat does not stop to return a greeting: letting
+    // social responses pre-empt survival errands is how well-loved cats died of thirst.
+    if (
+      targetCat.needs.thirst >= SOCIAL_RESPONSE_NEED_CUTOFF ||
+      targetCat.needs.hunger >= SOCIAL_RESPONSE_NEED_CUTOFF ||
+      targetCat.needs.fatigue >= CRITICAL_AUTONOMOUS_NEED_THRESHOLD
+    ) {
       return
     }
 
@@ -4817,6 +5186,10 @@ export class Simulation {
         this.resetCatMovementDebugState(cat.id)
         action.phase = 'acting'
       } else {
+        if (this.abandonActionIfTravelStuck(cat, action, deltaMs)) {
+          return
+        }
+
         const targetPosition = resolveActionMovementTarget(option, cat, snapshot)
         const destinationLabel = action.targetLabel ?? action.label
         // When the resolved movement target differs from the final destination the
@@ -5008,8 +5381,8 @@ export class Simulation {
       return
     }
 
-    cat.needs.hunger = clampMeter(cat.needs.hunger + scale * 0.16)
-    cat.needs.thirst = clampMeter(cat.needs.thirst + scale * (0.22 + (swimming ? 0.04 : 0)))
+    cat.needs.hunger = clampMeter(cat.needs.hunger + scale * 0.12)
+    cat.needs.thirst = clampMeter(cat.needs.thirst + scale * (0.18 + (swimming ? 0.04 : 0)))
     cat.needs.dirt = clampMeter(
       cat.needs.dirt +
         scale *
@@ -5113,6 +5486,12 @@ export class Simulation {
     if (cat.condition.injury < 4) {
       cat.condition.injury = 0
       cat.condition.injuryType = null
+    }
+
+    if (Math.random() < getIllnessDeathChancePerSecond(cat) * scale) {
+      const sickness = cat.condition.illnessType === 'fever' ? 'wound fever' : 'greencough'
+      this.markCatAsFallen(cat, 'illness', `${cat.name} was too weak to fight off ${sickness}.`)
+      return
     }
 
     updateInjuryRecords(cat, scale)
@@ -5274,6 +5653,16 @@ export class Simulation {
 
       steerX += separationX * repelWeight + tangentX * tangentWeight
       steerZ += separationZ * repelWeight + tangentZ * tangentWeight
+    }
+
+    // Cap the combined push from nearby cats below the pull of the destination, so a
+    // crowded den mouth can bend a cat's path but never turn it back on itself.
+    const avoidX = steerX - desiredX
+    const avoidZ = steerZ - desiredZ
+    const avoidLength = Math.hypot(avoidX, avoidZ)
+    if (avoidLength > MAX_CROWD_AVOIDANCE_WEIGHT) {
+      steerX = desiredX + (avoidX / avoidLength) * MAX_CROWD_AVOIDANCE_WEIGHT
+      steerZ = desiredZ + (avoidZ / avoidLength) * MAX_CROWD_AVOIDANCE_WEIGHT
     }
 
     const length = Math.hypot(steerX, steerZ)

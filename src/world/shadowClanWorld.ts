@@ -1,6 +1,7 @@
-import type { MarkerVariant, TreeVariant, Vector3Like, WorldObject } from '../types'
+import type { DenStyle, MarkerVariant, TreeVariant, Vector3Like, WorldObject } from '../types'
 import type { ClanWorldProvider } from './clanWorld'
 import {
+  applyDenStyles,
   createHerbPatch as baseCreateHerbPatch,
   createLandObject as baseCreateLandObject,
   createLandPrey as baseCreateLandPrey,
@@ -12,6 +13,7 @@ import {
   SHADOWCLAN_BOTTOM_RADIUS,
   SHADOWCLAN_CAMP_CENTER,
   SHADOWCLAN_CAMP_RADIUS,
+  SHADOWCLAN_FORDS,
   SHADOWCLAN_PREDATOR_ENTRY_POINTS,
   SHADOWCLAN_TERRAIN_LANDFORM,
   SHADOWCLAN_TOP_CAP_OFFSET,
@@ -77,44 +79,48 @@ const groundedPointAt = (point: Vector3Like): Vector3Like => ({
   z: point.z,
 })
 
+// Burial ground: a quiet rise under the pines west of the hollow, clear of the
+// camp wall, the mire pool and every patrol ford.
 const SHADOW_FALLEN_MARKER_ANCHORS = [
-  pointAt(-26.0, 0.5),
-  pointAt(-23.6, 1.0),
-  pointAt(-21.2, 1.5),
-  pointAt(-18.8, 2.0),
-  pointAt(-25.6, 3.0),
-  pointAt(-23.2, 3.5),
-  pointAt(-20.8, 4.0),
-  pointAt(-18.4, 4.5),
+  pointAt(-30.0, -5.0),
+  pointAt(-27.6, -5.4),
+  pointAt(-25.2, -5.0),
+  pointAt(-22.8, -5.4),
+  pointAt(-30.0, -2.4),
+  pointAt(-27.6, -2.0),
+  pointAt(-25.2, -2.4),
+  pointAt(-22.8, -2.0),
 ].map(groundedPointAt)
 
-const SHADOW_CAMP_OBJECTS = [
-  // Camp hollow: a dark, well-hidden dip deep in the pines, screened by
-  // brambles, entered through a thorn tunnel from the south.
-  createLandObject('leader-rock', 'lookout-rock', 'Clanrock', -2, 10, 2.2, 'A smooth gray boulder rising from the hollow floor where Nightstar calls ShadowClan together beneath the pines.'),
-  createLandObject('leader-den', 'nest', "Leader's Den", 2.5, 12.5, 1.8, 'A shadowed den beneath the roots and brambles behind the Clanrock where the leader sleeps.'),
-  createLandObject('warrior-nest-west', 'nest', "Warriors' Den", -12, 8, 2.4, 'A wide sleeping hollow beneath a huge bramble bush where most ShadowClan warriors nest in darkness.'),
-  createLandObject('warrior-nest-east', 'nest', 'Bramble Hollow', 5, 6.5, 2.3, 'A second warrior hollow woven under low pine boughs and bramble cover.'),
-  createLandObject('warrior-nest-south', 'nest', 'Shadow Hollow', -7, 1.5, 2.3, 'A low den near the thorn tunnel where younger warriors sleep close to the camp entrance.'),
-  createLandObject('apprentice-den', 'nest', "Apprentices' Den", -12, 0.5, 2.0, 'A sheltered nest beneath a rotting stump where the apprentices bed down on pine needles.'),
-  createLandObject('nursery-nest', 'nest', 'Nursery', 0, 15, 2.5, 'The most sheltered den in camp, hollowed under thick brambles at the back of the hollow for queens and kits.'),
-  createLandObject('elders-den', 'nest', "Elders' Den", 7, 12, 2.1, 'A warm, moss-lined den against the hollow wall where the elders share stories of the old marsh.'),
-  createLandObject('medicine-den', 'medicine-den', 'Medicine Den', 9, 2, 2.2, 'A dim root-hung den off the east wall of the hollow where Runningnose keeps his herbs out of the damp.'),
-  createLandObject('herb-cache', 'herb-cache', 'Herb Cache', 5.5, -0.5, 1.1, 'Dry bundles of herbs stacked on a raised root shelf where marsh damp cannot spoil them.'),
+const SHADOW_CAMP_OBJECTS: WorldObject[] = [
+  // Camp: a muddy clearing deep in the pines inside a wall of brambles, entered
+  // through a thorn tunnel from the south. The Clanrock is at the far end.
+  createLandObject('leader-rock', 'lookout-rock', 'Clanrock', -2, 10, 2.2, 'A smooth boulder blotched with lichen, at the far end of the clearing from the tunnel. The leader calls ShadowClan together from the top of it.'),
+  createLandObject('leader-den', 'nest', "Leader's Den", 2.5, 12.5, 1.8, 'A dry scoop beneath the roots of the old oak behind the Clanrock, curtained with bramble, where the leader sleeps.'),
+  tree('leader-oak', 'Old Oak', 4.4, 15.9, 'The one great oak in the hollow. Its roots arch over the leader\'s den and its trunk is scored with generations of claw marks.', 'default'),
+  createLandObject('warrior-nest-west', 'nest', "Warriors' Den", -12, 8, 2.4, 'A wide, shallow dip under a huge bramble bush, bedded with moss and pine needles. Hardly any light gets in.'),
+  createLandObject('warrior-nest-east', 'nest', 'Bramble Hollow', 5, 6.5, 2.3, 'A second sleeping dip under the same tangle of brambles, for warriors who like more room.'),
+  createLandObject('warrior-nest-south', 'nest', 'Shadow Hollow', -7, 1.5, 2.3, 'A low bramble den near the thorn tunnel where the newest warriors sleep, first to hear anything at the entrance.'),
+  createLandObject('apprentice-den', 'nest', "Apprentices' Den", -12, 0.5, 2.0, 'A shallow dip walled round with thorn stems woven so tightly that only a small gap is left to squeeze through.'),
+  createLandObject('nursery-nest', 'nest', 'Nursery', -3.8, 15.4, 2.5, 'A deep hollow under a spreading thornbush, the best-hidden spot in camp, where queens sleep and kits are kept out of the wind.'),
+  createLandObject('elders-den', 'nest', "Elders' Den", 8.6, 10.4, 2.1, 'The hollowed-out stump of a great tree, with branches pulled across the opening. New shoots grow from the broken rim.'),
+  createLandObject('medicine-den', 'medicine-den', 'Medicine Den', 9, 2, 2.2, 'A small fern-screened clearing beside a boulder, a few steps from water, with soft fern nests for sick cats.'),
+  createLandObject('herb-cache', 'herb-cache', 'Herb Cache', 5.5, -0.5, 1.1, 'Small holes dug in the driest earth and roofed with fern fronds, one for each kind of herb.'),
   createLandObject('fresh-kill-pile', 'fresh-kill-pile', 'Fresh-kill Pile', -1, 4.5, 1.3, 'Frogs, lizards, and dark-furred prey shared at the center of the hollow.'),
   createLandObject('camp-dirtplace', 'dirtplace', 'Dirtplace', -13, -2, 1.4, 'A screened dip behind the den line, downwind of the sleeping hollows.'),
-  createLandObject('camp-stump', 'log', 'Rotting Stump', 2, 3, 1.2, 'A soft-rotted pine stump where kits scramble and beetles hide beneath loose bark.'),
-  createLandObject('moss-bed', 'moss-pile', 'Moss Store', -7, 14, 1.4, 'Bedding moss gathered from the marsh edges and kept dry against the north wall.'),
+  createLandObject('camp-stump', 'log', 'Rotting Stump', 2, 3, 1.2, 'A soft-rotted pine stump for scrambling on, with beetles under the loose bark.'),
+  createLandObject('moss-bed', 'moss-pile', 'Moss Store', -8.8, 12.6, 1.4, 'Bedding moss gathered from the marsh edges and kept dry against the north wall.'),
   marker('entrance-thorn-west', 'Thorn Tunnel', -7, -7.5, 'The dark thorn tunnel that hides the camp hollow from the open pines.', 'bramble-wall'),
   marker('entrance-thorn-east', 'Thorn Tunnel', -1, -8, 'A dense curtain of thorn and bramble screening the only easy way into camp.', 'bramble-wall'),
   marker('camp-bramble-west', 'Bramble Wall', -19.5, 6, 'A thick bank of bramble knitted over the west rim of the hollow.', 'bramble-wall'),
   marker('camp-bramble-north', 'Bramble Wall', -4, 20, 'Brambles and low pine boughs close over the back of the hollow, keeping the nursery deep in shadow.', 'bramble-wall'),
-  marker('camp-bramble-east', 'Bramble Wall', 13, 11, 'A wall of thorn built up along the east rim above the drinking pool.', 'bramble-wall'),
+  marker('camp-bramble-east', 'Bramble Wall', 13, 11, 'A wall of thorn built up along the east rim, thick enough to hide the hollow from the open pines.', 'bramble-wall'),
 
   // Water: the camp pool, the dark marsh pools, and the stream that drains
   // northeast below Carrionplace.
-  createWaterObject('camp-drinking-pool', 'Camp Pool', 9.5, -1.5, 3.2, 'A dark, still pool just outside the east rim where ShadowClan cats drink and frogs sing at dusk.'),
-  createWaterObject('mire-pool', 'Mire Pool', -24, 11, 3.4, 'A black-water pool in the western mire, ringed by reeds and sucking mud.'),
+  createWaterObject('camp-seep-pool', 'Seep Pool', 1.5, -2.6, 1.9, 'Marsh water wells up through the peat at the low end of the hollow, cold and dark but clean enough to drink without leaving camp.'),
+  createWaterObject('camp-drinking-pool', 'Tunnel Pool', 6, -15, 3.2, 'A dark, still pool a few fox-lengths beyond the thorn tunnel where patrols drink on their way home and frogs call at dusk.'),
+  createWaterObject('mire-pool', 'Mire Pool', -24, 7.5, 3.4, 'A black-water pool in the western mire, ringed by reeds and sucking mud.'),
   createWaterObject('blackwater-pool', 'Blackwater Pool', -14, -20, 3.0, 'A cold peaty pool between camp and the Thunderpath where the marsh never quite dries.'),
   createWaterObject('carrionplace-runoff', 'Carrionplace Runoff', 30, 23, 3.0, 'A murky runoff pool below the Carrionplace fence. The water tastes sour and the Clan drinks elsewhere.'),
   createWaterObject('marsh-stream-west', 'Marsh Stream', -34, 15, 2.4, 'The slow dark stream slides in from the western bogs, barely whispering over peat.'),
@@ -125,15 +131,18 @@ const SHADOW_CAMP_OBJECTS = [
   // the Burnt Sycamore training ground nearby.
   marker('thunderpath-verge-west', 'Thunderpath Verge', -16, -39, 'The acrid tang of the Thunderpath hangs over the southern border. ThunderClan territory lies beyond.'),
   marker('thunderpath-verge-east', 'Thunderpath Verge', 14, -38, 'Monsters roar past on the Thunderpath day and night, their stench soaking the verge grass.'),
-  marker('thunderpath-tunnel', 'Thunderpath Tunnel', 0, -38.5, 'A low, echoing tunnel runs beneath the Thunderpath — the secret way patrols slip toward ThunderClan land.', 'fence-line'),
-  tree('burnt-sycamore', 'Burnt Sycamore', 16, -28, 'The lightning-blackened shell of a great sycamore near the Thunderpath, a meeting place and landmark for training patrols.', 'sycamore'),
+  marker('thunderpath-tunnel', 'Thunderpath Tunnel', 0, -38.5, 'A low tunnel of pale stone under the Thunderpath. It is far safer than crossing above, and ShadowClan does not talk about it to other Clans.', 'fence-line'),
+  tree('burnt-sycamore', 'Burnt Sycamore', 16, -28, 'What is left of a sycamore that lightning split long ago. Apprentices are brought here after dark to learn to hunt without light.', 'sycamore'),
   createLandObject('training-hollow', 'training-hollow', 'Training Clearing', 22, -23, 2.6, 'A needle-floored clearing by the Burnt Sycamore where apprentices practice night stalking and silent footwork.'),
 
   // Northeast: Carrionplace, the rat-haunted Twoleg dump behind its fence.
   marker('carrionplace-fence-west', 'Carrionplace Fence', 27, 34, 'A sagging Twoleg fence marks the edge of Carrionplace. Rat scent and rot drift through the wire.', 'fence-line'),
-  marker('carrionplace-fence-east', 'Carrionplace Fence', 39, 31, 'More fence line sags around the rubbish heaps. Only the desperate hunt rats here.', 'fence-line'),
-  createLandObject('carrionplace-mound', 'lookout-rock', 'Carrionplace Mound', 33, 37, 2.3, 'A raised heap of Twoleg rubbish and packed earth crawling with rat trails.'),
+  marker('carrionplace-fence-east', 'Carrionplace Fence', 39, 31, 'The metal mesh has lifted off the ground here, leaving a gap a cat can squeeze under. Only hungry patrols use it.', 'fence-line'),
+  { ...createLandObject('carrionplace-mound', 'lookout-rock', 'Carrionplace Mound', 33, 37, 2.3, 'A stinking heap of Twoleg rubbish riddled with rat holes. There is food here when the marsh is frozen, and sickness all year round.'), rockVariant: 'rubbish-heap' },
   createLandObject('carrion-heap-log', 'log', 'Carrion Timber', 28, 28.5, 1.7, 'Half-rotted Twoleg timber dumped outside the fence, reeking of crow-food and rats.'),
+
+  marker('carrionplace-fence-north', 'Carrionplace Fence', 37.5, 40.2, 'Twoleg mesh, taller than any cat can jump, rattling whenever the wind gets up.', 'fence-line'),
+  { ...createLandObject('carrionplace-heap-small', 'lookout-rock', 'Rubbish Heap', 29.5, 37, 1.6, 'A smaller, newer heap spilling out from Carrionplace. Something is always rustling inside it.'), rockVariant: 'rubbish-heap' },
 
   // Southwest: the path toward Fourtrees.
   marker('fourtrees-path', 'Fourtrees Path', -40, -32, 'The pines thin toward Fourtrees in the southwest, where the Clans gather in truce at the full moon.'),
@@ -153,7 +162,7 @@ const SHADOW_CAMP_OBJECTS = [
   tree('pine-south-1', 'Verge Pine', -20, -28, 'A pine standing off the Thunderpath verge, bark stained by monster fumes.'),
   tree('pine-south-2', 'Verge Pine', -8, -34, 'Thin pines screen the camp paths from the Thunderpath.'),
   tree('pine-south-3', 'Verge Pine', 24, -34, 'A dark pine east of the Burnt Sycamore on the way to the border.'),
-  tree('pine-south-4', 'Shadow Pine', 6, -16, 'A pine on the main path between camp and the Burnt Sycamore.'),
+  tree('pine-south-4', 'Shadow Pine', 13, -20, 'A pine on the main path between camp and the Burnt Sycamore.'),
   tree('pine-southeast-1', 'Shadow Pine', 34, -20, 'The southeastern pines grow sparse where the ground turns stony.'),
   tree('pine-northeast-1', 'Carrion Pine', 40, 18, 'A scraggly pine within scent of Carrionplace, avoided by most patrols.'),
   tree('tangle-oak', 'Tangle Oak', -28, -32, 'A rare crooked oak snarled with ivy near the Fourtrees path.', 'default'),
@@ -164,27 +173,120 @@ const SHADOW_CAMP_OBJECTS = [
   // Herb patches.
   createHerbPatch('dock-mire', 'Dock Mire', -28, 20, 1.1, 'dock', 'Broad dock leaves cluster on a hummock above the western mire.'),
   createHerbPatch('horsetail-pool', 'Horsetail Bank', -11.5, -16.5, 1.1, 'horsetail', 'Horsetail crowds the seep-line beside the Blackwater Pool.'),
-  createHerbPatch('comfrey-shade', 'Comfrey Shade', 13, 13, 1.1, 'comfrey', 'Comfrey grows in the cool shade below the east rim of camp.'),
+  createHerbPatch('comfrey-shade', 'Comfrey Shade', 18, 14.5, 1.1, 'comfrey', 'Comfrey grows in the cool shade of the pines east of camp.'),
   createHerbPatch('nettle-bank', 'Nettle Bank', 26, -16, 1.1, 'nettle', 'A rough bank of nettles along the eastern hunting lane.'),
   createHerbPatch('burdock-cache', 'Burdock Hollow', -32, -24, 1.1, 'burdock-root', 'Thick burdock roots grow near the Fourtrees path — first remedy for rat bites from Carrionplace.'),
 ]
 
-const SHADOW_INITIAL_PREY = [
-  createLandPrey('frog-mire', 'frog', 'Mire Frog', -22.5, 9.5, 1.2),
-  createLandPrey('frog-blackwater', 'frog', 'Blackwater Frog', -12.5, -18, 2.1),
-  createLandPrey('frog-camp-pool', 'frog', 'Camp Pool Frog', 11.5, -3.5, 2.9),
-  createLandPrey('frog-stream', 'frog', 'Stream Frog', -1, 22, 3.6),
-  createLandPrey('lizard-verge', 'lizard', 'Verge Lizard', 10, -36, 4.4),
-  createLandPrey('lizard-carrion', 'lizard', 'Fence Lizard', 34, 29, 5.1),
-  createLandPrey('lizard-drystone', 'lizard', 'Dry Stone Lizard', 20.5, 4.5, 5.8),
-  createLandPrey('mouse-pine', 'mouse', 'Pine Mouse', -18, -26, 6.4),
-  createLandPrey('mouse-camp', 'mouse', 'Needle Mouse', -6, 9, 7.2),
-  createLandPrey('mouse-carrion', 'mouse', 'Rat-Run Mouse', 31, 38, 7.9),
-  createLandPrey('shrew-marsh', 'shrew', 'Marsh Shrew', -30, 4, 8.5),
-  createLandPrey('shrew-needle', 'shrew', 'Needle Shrew', 16, 20, 9.2),
-  createLandPrey('bird-pine', 'bird', 'Crow', 11, 31, 9.9),
-  createLandPrey('bird-verge', 'bird', 'Magpie', -24, -36, 10.6),
+// Bramble thickets and close-set pines ring the rim of the hollow so the camp
+// reads as hidden; the gap to the south is the thorn tunnel.
+const SHADOW_RIM_BRAMBLE_ANGLES = [40, 122, 150, 207, 240, 300, 328] as const
+// [angle in degrees, distance as a multiple of the hollow radius]. The north
+// side is pulled in because the marsh stream runs close behind the camp.
+const SHADOW_RIM_PINES = [[30, 1.38], [56, 1.2], [135, 1.2], [164, 1.38], [198, 1.38], [248, 1.38], [312, 1.38], [344, 1.38]] as const
+const rimPoint = (angleDegrees: number, rimScale: number): { x: number; z: number } => {
+  const angle = (angleDegrees * Math.PI) / 180
+  return { x: -4 + Math.cos(angle) * 15 * rimScale, z: 6 + Math.sin(angle) * 12.5 * rimScale }
+}
+
+const SHADOW_RIM_OBJECTS: WorldObject[] = [
+  ...SHADOW_RIM_BRAMBLE_ANGLES.map((angle, index) => {
+    const { x, z } = rimPoint(angle, 1.06)
+    return marker(`camp-bramble-rim-${index}`, 'Bramble Thicket', x, z, 'Tangled bramble knitted along the rim of the hollow. From outside, the camp is only a darker patch of undergrowth.', 'bramble-wall')
+  }),
+  ...SHADOW_RIM_PINES.map(([angle, rimScale], index) => {
+    const { x, z } = rimPoint(angle, rimScale)
+    return tree(`rim-pine-${index}`, 'Rim Pine', x, z, 'A pine crowding the edge of the hollow, its low boughs keeping the camp in shade all day.')
+  }),
 ]
+
+const SHADOW_FORD_LABELS = ['Mire Ford', 'Pine Ford', 'Carrion Ford'] as const
+
+const SHADOW_FORD_OBJECTS: WorldObject[] = SHADOWCLAN_FORDS.flatMap((ford, fordIndex) =>
+  [-1, 0, 1].map((step): WorldObject => {
+    const x = ford.center.x + ford.normal.x * step * scaleLayoutDistance(1.25)
+    const z = ford.center.z + ford.normal.z * step * scaleLayoutDistance(1.25)
+    return {
+      id: `ford-${fordIndex}-stone-${step + 1}`,
+      kind: 'stepping-stone',
+      label: SHADOW_FORD_LABELS[fordIndex],
+      description: 'Flat stones bedded in gravel where the marsh stream runs shallow. ShadowClan patrols cross here rather than wade the peat-dark channel.',
+      position: { x, y: LAND_SURFACE_Y, z },
+      radius: scaleLayoutDistance(0.95),
+    }
+  }),
+)
+
+const SHADOW_INITIAL_PREY = [
+  // Rats never stray far from the rubbish heaps of Carrionplace.
+  createLandPrey('rat-heap', 'rat', 'Carrionplace Rat', 33.2, 39.4, 14.8),
+  createLandPrey('rat-fence', 'rat', 'Fence Rat', 27.6, 38.4, 15.2),
+  createLandPrey('rat-timber', 'rat', 'Timber Rat', 24.8, 25.6, 15.7),
+  createLandPrey('rat-runoff', 'rat', 'Runoff Rat', 36.4, 25.6, 16.1),
+
+  // Frogs: every pool and slow reach of the stream has its chorus.
+  createLandPrey('frog-mire', 'frog', 'Mire Frog', -22.5, 6, 1.2),
+  createLandPrey('frog-mire-2', 'frog', 'Reed Frog', -25.5, 9, 1.7),
+  createLandPrey('frog-blackwater', 'frog', 'Blackwater Frog', -12.5, -18, 2.1),
+  createLandPrey('frog-blackwater-2', 'frog', 'Marsh Toad', -17.8, -20.5, 2.5),
+  createLandPrey('frog-camp-pool', 'frog', 'Tunnel Pool Frog', 7.5, -16.5, 2.9),
+  createLandPrey('frog-camp-pool-2', 'frog', 'Dusk Frog', 4.5, -14, 3.3),
+  createLandPrey('frog-stream', 'frog', 'Stream Frog', 3, 25, 3.6),
+  createLandPrey('frog-stream-west', 'frog', 'Bog Toad', -33, 11.5, 4.0),
+  createLandPrey('frog-runoff', 'frog', 'Runoff Frog', 29, 22, 4.3),
+  createLandPrey('frog-carrion-run', 'frog', 'Sedge Frog', 35, 34, 4.7),
+
+  // Lizards (and the small snakes ShadowClan also takes): dry stone, verge
+  // gravel, sun-warmed timber.
+  createLandPrey('lizard-verge', 'lizard', 'Verge Lizard', 10, -34, 4.4),
+  createLandPrey('lizard-verge-west', 'lizard', 'Gravel Lizard', -10, -27, 4.9),
+  createLandPrey('lizard-carrion', 'lizard', 'Fence Lizard', 38, 24, 5.1),
+  createLandPrey('lizard-drystone', 'lizard', 'Dry Stone Lizard', 21.5, 5.5, 5.8),
+  createLandPrey('lizard-sycamore', 'lizard', 'Bark Lizard', 13.5, -25.5, 6.1),
+  createLandPrey('lizard-east', 'lizard', 'Needle Lizard', 33, -6, 6.6),
+  createLandPrey('lizard-west', 'lizard', 'Hummock Lizard', -37, -14, 6.9),
+  createLandPrey('lizard-timber', 'lizard', 'Timber Lizard', 22, 22, 7.3),
+
+  // Mice and shrews under the pine roots and marsh grass.
+  createLandPrey('mouse-pine', 'mouse', 'Pine Mouse', -22, -27, 6.4),
+  createLandPrey('mouse-camp', 'mouse', 'Needle Mouse', -34, -1, 7.2),
+  createLandPrey('mouse-carrion', 'mouse', 'Rat-Run Mouse', 40, 27, 7.9),
+  createLandPrey('mouse-east', 'mouse', 'Root Mouse', 26, 12, 8.2),
+  createLandPrey('mouse-south', 'mouse', 'Verge Mouse', 2, -26, 8.6),
+  createLandPrey('mouse-north', 'mouse', 'Bank Mouse', -14, 34, 9.0),
+  createLandPrey('mouse-southeast', 'mouse', 'Stone Mouse', 36, -27, 9.4),
+  createLandPrey('mouse-west', 'mouse', 'Sedge Mouse', -40, 6, 9.7),
+  createLandPrey('mouse-oak', 'mouse', 'Ivy Mouse', -31, -30, 10.1),
+  createLandPrey('shrew-marsh', 'shrew', 'Marsh Shrew', -31, 5, 8.5),
+  createLandPrey('shrew-needle', 'shrew', 'Needle Shrew', 15, 19, 9.2),
+  createLandPrey('shrew-south', 'shrew', 'Peat Shrew', -5, -22, 10.4),
+  createLandPrey('shrew-east', 'shrew', 'Pine Shrew', 30, 2, 10.8),
+  createLandPrey('shrew-north', 'shrew', 'Bog Shrew', -24, 27, 11.2),
+  createLandPrey('shrew-far-west', 'shrew', 'Reed Shrew', -42, -22, 11.5),
+
+  // Birds: marsh birds along the wet ground, crows and starlings by Carrionplace.
+  createLandPrey('bird-pine', 'bird', 'Crow', 14, 37, 9.9),
+  createLandPrey('bird-verge', 'bird', 'Magpie', -24, -33, 10.6),
+  createLandPrey('bird-marsh', 'bird', 'Moorhen', -36, 25, 11.9),
+  createLandPrey('bird-snipe', 'bird', 'Snipe', -29, -9, 12.3),
+  createLandPrey('bird-starling', 'bird', 'Starling', 23.5, 37, 12.7),
+  createLandPrey('bird-thrush', 'bird', 'Thrush', 12, -9, 13.1),
+  createLandPrey('bird-wagtail', 'bird', 'Wagtail', 20, -14, 13.5),
+  createLandPrey('bird-east', 'bird', 'Blackbird', 40, 8, 13.9),
+  createLandPrey('bird-far-south', 'bird', 'Pigeon', 30, -34, 14.3),
+]
+
+// What each den is made of.
+const SHADOW_DEN_STYLES = {
+  'leader-den': 'root-hollow',
+  'warrior-nest-west': 'bramble-thicket',
+  'warrior-nest-east': 'bramble-thicket',
+  'warrior-nest-south': 'bramble-thicket',
+  'apprentice-den': 'bramble-thicket',
+  'nursery-nest': 'bush-canopy',
+  'elders-den': 'tree-stump',
+  'medicine-den': 'fern-hollow',
+} as const satisfies Record<string, DenStyle>
 
 const createCampEventTargetPosition = (): Vector3Like => {
   const angle = Math.random() * Math.PI * 2
@@ -211,7 +313,7 @@ export const shadowClanWorld: ClanWorldProvider = {
   clanId: 'shadow',
   layout: {
     campRadius: CAMP_RADIUS,
-    createCampObjects: () => structuredClone(SHADOW_CAMP_OBJECTS),
+    createCampObjects: () => applyDenStyles(structuredClone([...SHADOW_CAMP_OBJECTS, ...SHADOW_RIM_OBJECTS, ...SHADOW_FORD_OBJECTS]), SHADOW_DEN_STYLES),
     createInitialPrey: () => structuredClone(SHADOW_INITIAL_PREY),
     createFallenMarkerAnchors: () => structuredClone(SHADOW_FALLEN_MARKER_ANCHORS),
   },
@@ -245,6 +347,7 @@ export const shadowClanWorld: ClanWorldProvider = {
     minimumZoomRadiusPadding: 1.55,
     shadowExtentMultiplier: 1.72,
     waterSpanMultiplier: 3.5,
+    northIsPositiveZ: true,
     initialCameraPose: {
       yaw: Math.PI / 4,
       pitch: 0.72,

@@ -1,50 +1,50 @@
 import { createHerbInventory } from '../herbs'
 import type { ClanContentProvider, WorldEventDefinition } from './contract'
 
+// Name pools are deliberately built from river words that no named forest cat already carries.
+// Every prefix x suffix pairing these pools can produce has been checked against the canon rosters,
+// so a newcomer can never be handed the name of a book character (Stonefur, Mudfur, Mosspelt...).
+// Suffixes must also stay inside the set the lifecycle name parser recognises.
 const RIVERCLAN_GENERIC_PREFIXES = [
-  'Reed',
-  'Ripple',
-  'Willow',
-  'Sedge',
+  'Rill',
   'Minnow',
-  'Pebble',
-  'Otter',
-  'Mist',
-  'Stone',
-  'Rain',
-  'Brook',
   'Heron',
-  'Mallow',
-  'Drift',
+  'Eddy',
   'Cress',
-  'Shell',
   'Mink',
   'Foam',
-  'Dapple',
-  'Cedar',
+  'Marsh',
+  'Roach',
+  'Eel',
+  'Teal',
+  'Grebe',
+  'Shoal',
+  'Tench',
+  'Dace',
+  'Loach',
+  'Osier',
+  'Silt',
+  'Gravel',
+  'Glint',
 ] as const
 
 const RIVERCLAN_GENERIC_SUFFIXES = [
   'stream',
   'splash',
-  'wave',
-  'reed',
   'current',
   'pool',
-  'fur',
-  'pelt',
-  'tail',
-  'whisker',
-  'step',
-  'foot',
-  'leap',
-  'claw',
+  'reed',
+  'shine',
   'song',
   'watch',
-  'rush',
-  'drift',
-  'shine',
-  'frost',
+  'step',
+  'leap',
+  'whisker',
+  'fur',
+  'pelt',
+  'claw',
+  'foot',
+  'heart',
 ] as const
 
 const riverClanEventDefinitions: readonly WorldEventDefinition[] = [
@@ -77,24 +77,33 @@ export const riverClanContent: ClanContentProvider = {
   clanId: 'river',
   clanName: 'RiverClan',
   prey: {
-    supportedKinds: ['fish', 'frog', 'water-vole'],
+    supportedKinds: ['fish', 'frog', 'water-vole', 'shrew', 'bird'],
     describePrey: (prey) => {
       switch (prey.kind) {
         case 'fish':
-          return 'A quick river fish that flashes through the shallows and keeps RiverClan watching the waterline.'
+          return 'A quick river fish flashing through the shallows. Fish come first on RiverClan’s fresh-kill pile, hooked out of the water with one fast paw.'
         case 'frog':
           return 'A marsh frog that startles easily and darts through reeds and mud when cats close in.'
         case 'water-vole':
           return 'A small water vole that hugs cover near reeds and bank roots when danger approaches.'
+        case 'shrew':
+          return 'A sleek water shrew working the bank for grubs. It is barely a mouthful, but it makes a change from fish.'
+        case 'bird':
+          return 'A water bird dabbling among the reeds, quick to clatter away across the river. RiverClan cats seldom bother with feathers, so it takes a patient hunter to bring one home.'
         default:
           return `${prey.label} is prey RiverClan can track through the camp outskirts.`
       }
     },
     behaviorByKind: {
-      fish: { idleSpeed: 0.9, fleeSpeed: 2.8, alertRadius: 4.8, idleRadius: 0.65, maxRadius: 2.2, zigZag: 0.52 },
+      fish: { idleSpeed: 0.9, fleeSpeed: 2.8, alertRadius: 4.8, idleRadius: 0.5, maxRadius: 1.5, zigZag: 0.52 },
       frog: { idleSpeed: 0.72, fleeSpeed: 2.45, alertRadius: 4.6, idleRadius: 0.6, maxRadius: 3.1, zigZag: 0.46 },
       'water-vole': { idleSpeed: 0.82, fleeSpeed: 2.95, alertRadius: 5.2, idleRadius: 0.55, maxRadius: 3.5, zigZag: 0.38 },
+      shrew: { idleSpeed: 0.8, fleeSpeed: 2.8, alertRadius: 4.4, idleRadius: 0.46, maxRadius: 2.9, zigZag: 0.5 },
+      bird: { idleSpeed: 0.78, fleeSpeed: 3.2, alertRadius: 5.6, idleRadius: 0.6, maxRadius: 3.2, zigZag: 0.44 },
     },
+    // RiverClan mostly fishes. Land hunts score higher at rest but climb more slowly with hunger, so a hungry
+    // cat goes to the water and a peckish one sometimes follows its temperament instead: patient cats stalk
+    // birds, playful ones chase frogs and shrews, fierce ones run down voles.
     actions: [
       {
         id: 'hunt-fish',
@@ -103,9 +112,9 @@ export const riverClanContent: ClanContentProvider = {
         huntType: 'fish',
         durationMs: 4300,
         cooldownMs: 9000,
-        summary: 'slides into a fishing crouch and strikes for the water',
-        reason: (cat) => `${cat.name} is hungry and RiverClan hunting is second nature.`,
-        fatigueLimit: 85,
+        summary: 'crouches at the water’s edge, waits for a shadow to pass, and scoops a fish out with one paw',
+        reason: (cat) => `${cat.name} is hungry, and to a RiverClan cat that means fish.`,
+        fatigueLimit: 96,
         hungerWeight: 0.66,
         hunterBiasWeight: 0.26,
         scoreBonus: 12,
@@ -120,9 +129,9 @@ export const riverClanContent: ClanContentProvider = {
         summary: 'drops low and springs after a frog in the reeds',
         reason: (cat) => `${cat.name} wants a quick catch in the marsh edge.`,
         fatigueLimit: 88,
-        hungerWeight: 0.52,
+        hungerWeight: 0.25,
         hunterBiasWeight: 0.24,
-        scoreBonus: 4,
+        scoreBonus: 19,
         traitWeights: [{ trait: 'playfulness', weight: 0.12 }],
       },
       {
@@ -135,10 +144,40 @@ export const riverClanContent: ClanContentProvider = {
         summary: 'drives after a water vole in a hard burst of motion',
         reason: (cat) => `${cat.name} wants prey with more chase behind it.`,
         fatigueLimit: 86,
-        hungerWeight: 0.58,
+        hungerWeight: 0.3,
         hunterBiasWeight: 0.28,
-        scoreBonus: 4,
+        scoreBonus: 16,
         traitWeights: [{ trait: 'aggression', weight: 0.08 }],
+      },
+      {
+        id: 'pounce-water-shrew',
+        preyKind: 'shrew',
+        label: 'Pounce Water Shrew',
+        huntType: 'land',
+        durationMs: 3600,
+        cooldownMs: 9000,
+        summary: 'listens for a rustle in the bank grass and drops on a water shrew',
+        reason: (cat) => `${cat.name} has heard a water shrew scuffling along the bank.`,
+        fatigueLimit: 88,
+        hungerWeight: 0.25,
+        hunterBiasWeight: 0.24,
+        scoreBonus: 19,
+        traitWeights: [{ trait: 'playfulness', weight: 0.12 }],
+      },
+      {
+        id: 'stalk-water-bird',
+        preyKind: 'bird',
+        label: 'Stalk Water Bird',
+        huntType: 'land',
+        durationMs: 4200,
+        cooldownMs: 10000,
+        summary: 'slides belly-low through the reeds toward a water bird',
+        reason: (cat) => `${cat.name} fancies a change from fish.`,
+        fatigueLimit: 84,
+        hungerWeight: 0.25,
+        hunterBiasWeight: 0.26,
+        scoreBonus: 18,
+        traitWeights: [{ trait: 'patience', weight: 0.1 }],
       },
     ],
     landHuntProfiles: {
@@ -192,30 +231,80 @@ export const riverClanContent: ClanContentProvider = {
         successSkillGain: 1.6,
         failureSkillGain: 0.65,
       },
+      'pounce-water-shrew': {
+        preyKind: 'shrew',
+        stalkDistance: 1.9,
+        coilDistance: 6.2,
+        coilDurationMs: 380,
+        pounceDurationMs: 490,
+        chaseCatchIntervalMs: 720,
+        chaseCatchDistance: 0.96,
+        approachSpeedScale: 0.92,
+        stalkSpeedScale: 0.5,
+        pounceSpeedScale: 1.88,
+        chaseSpeedScale: 1.3,
+        startleSpookDistance: 2.4,
+        missSpookDistance: 1.6,
+        respawnMs: 30000,
+        successHungryDelta: { hunger: -92, fatigue: 8, boredom: -10, stress: -2 },
+        successCarryDelta: { fatigue: 7, boredom: -9, stress: -1 },
+        successThought: 'flattens the water shrew under one paw.',
+        chaseSuccessThought: 'heads the shrew off before it can reach the water.',
+        startledThought: 'crunches a dry stem and the shrew bolts for the bank.',
+        missedThought: 'lands short and scrabbles after the shrew.',
+        giveUpThought: 'hears the shrew plop into the water and gives it up.',
+        successSkillGain: 1.4,
+        failureSkillGain: 0.58,
+      },
+      'stalk-water-bird': {
+        preyKind: 'bird',
+        stalkDistance: 2.3,
+        coilDistance: 6.8,
+        coilDurationMs: 400,
+        pounceDurationMs: 520,
+        chaseCatchIntervalMs: 740,
+        chaseCatchDistance: 1.04,
+        approachSpeedScale: 0.92,
+        stalkSpeedScale: 0.46,
+        pounceSpeedScale: 1.94,
+        chaseSpeedScale: 1.34,
+        startleSpookDistance: 3,
+        missSpookDistance: 1.9,
+        respawnMs: 36000,
+        successHungryDelta: { hunger: -92, fatigue: 10, boredom: -12, stress: -3 },
+        successCarryDelta: { fatigue: 9, boredom: -10, stress: -1 },
+        successThought: 'pins the water bird before it can get its wings open.',
+        chaseSuccessThought: 'drags the bird down in a spray of reed-fluff and feathers.',
+        startledThought: 'rustles a reed and sends the bird clattering up in alarm.',
+        missedThought: 'comes away with a mouthful of feathers and bounds after the bird.',
+        giveUpThought: 'watches the bird skim away over the water and lets it go.',
+        successSkillGain: 1.6,
+        failureSkillGain: 0.66,
+      },
     },
   },
   actionText: {
-    patrolRouteLabels: ['outer bank', 'far reeds', 'channel edge', 'return sweep'],
-    watchCampSummary: 'sits quietly and watches Clanmates and waterlines',
-    paceSummary: 'paces a short line through the reeds and moss',
-    selfGroomSummary: 'smooths down river-slick fur and settles racing thoughts',
-    drinkWaterSummary: 'drinks from the river edge in quick steady laps',
+    patrolRouteLabels: ['reed bed', 'stepping stones', 'river bank', 'homeward sweep'],
+    watchCampSummary: 'sits quietly and watches Clanmates and the river beyond the reeds',
+    paceSummary: 'paces a short line between the reed dens',
+    selfGroomSummary: 'licks a thick, glossy pelt back into water-shedding order',
+    drinkWaterSummary: 'crouches at the water’s edge and drinks in quick steady laps',
     drinkWaterReason: (cat) => `${cat.name} is thirsty and heads for the waterline.`,
-    fishFromBankSummary: 'settles at the bank, watches the waterline, and strikes for passing fish',
-    fishFromBankReason: (cat) => `${cat.name} wants to fish from the river edge without wading into the current.`,
+    fishFromBankSummary: 'settles on the bank without letting a shadow fall on the water, then hooks at a passing fish',
+    fishFromBankReason: (cat) => `${cat.name} wants to fish the way every RiverClan apprentice is taught: from the bank, one paw ready.`,
     relaxLabel: 'Relax Here',
     relaxSummary: (targetLabel) => `settles near ${targetLabel ?? 'the river'} and lets the camp slow around them`,
     relaxReason: (cat) => `${cat.name} wants a quieter perch.`,
-    refreshHomeNestSummary: 'pulls together dry moss and carries it home to freshen a nest',
+    refreshHomeNestSummary: 'gathers dry moss, reed-down, and a feather or two and carries them home to freshen a nest',
     refreshHomeNestReason: (cat) => `${cat.name} wants fresh bedding and a nest set properly again.`,
-    gatherMossSummary: 'works moss free from roots and bank cover for nests and bedding',
+    gatherMossSummary: 'works moss free from willow roots and bank cover for nests and bedding',
     gatherMossReason: (cat) => `${cat.name} wants to keep RiverClan nests lined and dry.`,
     gatherHerbReason: (cat, herbLabel) =>
       herbLabel ? `${cat.name} heads out to collect ${herbLabel} for RiverClan's stores.` : `${cat.name} checks the herb patch.`,
     gatheredHerbThought: (cat, herbLabel) => `${cat.name} gathers ${herbLabel} for the medicine den.`,
     missedHerbGatherThought: (cat, herbLabel) => `${cat.name} reaches the ${herbLabel} patch too late to gather anything useful.`,
     patchRegrowingThought: (cat, herbLabel) => `${cat.name} finds the ${herbLabel} patch still growing back.`,
-    practicePounceSummary: 'tests footing, springs, and reed-side turns in the hollow',
+    practicePounceSummary: 'drills the fishing scoop, mud-footing, and reed-side turns in the hollow',
     sunOnStoneSummary: 'stretches across warm stone and lets damp fur dry in the sun',
     sunOnStoneReason: (cat) => `${cat.name} wants warmth, stillness, and a clean view of the river edge.`,
     scentMarkLabel: 'Scent-mark Reeds',
@@ -291,6 +380,13 @@ export const riverClanContent: ClanContentProvider = {
             kind: 'predator',
             title: 'A dog bursts through the reeds',
             message: 'The whole camp rallies against the intruder. This fight can badly injure or kill cats.',
+          }
+        case 'rat-attack':
+          return {
+            tone: 'critical',
+            kind: 'predator',
+            title: 'Rats swarm the camp',
+            message: 'A pack of rats is pouring over the camp edge. RiverClan must hold together, because rat bites fester.',
           }
         case 'fox-raid':
           return {
@@ -403,7 +499,7 @@ export const riverClanContent: ClanContentProvider = {
       tone: 'warning',
       kind: 'succession',
       title: `${newLeaderName} must take leadership`,
-      message: `${previousLeaderName}'s death leaves RiverClan without a steady current, and ${newLeaderName} must carry the Clan through the reeds.`,
+      message: `${previousLeaderName}'s death leaves RiverClan without a leader, and ${newLeaderName} must travel to the Moonstone to receive nine lives and a new name.`,
     }),
     createDeputySuccessionQueuedAlert: (newDeputyName, leaderName) => ({
       tone: 'story',
@@ -481,22 +577,28 @@ export const riverClanContent: ClanContentProvider = {
         return `The camp answers the new name in a low ripple of voices: "${newName}."`
       }
 
+      if (speaker.id === 'crookedstar') {
+        return origin === 'kittypet'
+          ? `Crookedstar rests his tail across the newcomer's shoulder. "${newName}," he says, "let RiverClan be your kin now."`
+          : `Crookedstar lifts his muzzle over the reeds. "${newName}," he says, "the river knows your scent now. Stand with RiverClan."`
+      }
+
       if (speaker.id === 'leopardfur') {
         return origin === 'kittypet'
-          ? `Leopardfur flicks her tail toward the dens. "${newName}," she says, "if you stay, you learn our ways for real."`
-          : `Leopardfur's gaze stays hard, but she dips her head once. "${newName}," she says. "Stand with RiverClan and do not waste the chance."`
+          ? `${speaker.name} flicks her tail toward the dens. "${newName}," she says, "if you stay, you learn our ways for real."`
+          : `${speaker.name}'s gaze stays hard, but she dips her head once. "${newName}," she says. "Stand with RiverClan and do not waste the chance."`
       }
 
       return origin === 'kittypet'
-        ? `Crookedstar rests his tail across the newcomer's shoulder. "${newName}," he says, "let RiverClan be your kin now."`
-        : `Crookedstar lifts his muzzle over the reeds. "${newName}," he says, "the river knows your scent now. Stand with RiverClan."`
+        ? `${speaker.name} steps forward from the reeds. "${newName}," they say, "you will learn to swim, and to fish, and to call this island home."`
+        : `${speaker.name} looks the newcomer over, then nods. "${newName}. The river feeds every cat who is loyal to it."`
     },
     formatNewcomerRelationshipWelcome: (speakerLabel, formerName, newName, clanmateName) =>
       `${speakerLabel} welcomed ${formerName} as ${newName}, and ${clanmateName} witnessed the naming.`,
     formatNewcomerRelationshipWitness: (clanmateName, formerName, newName) =>
       `${clanmateName} saw ${formerName} receive the name ${newName} and stay with RiverClan.`,
     describeAdmittedNewcomer: (cat, oldName, newName) => ({
-      ageLabel: cat.ageLabel.includes('young') ? 'young RiverClan warrior' : 'RiverClan warrior',
+      ageLabel: cat.ageLabel.includes('young') ? 'young warrior (newcomer)' : 'warrior (newcomer)',
       appearanceSummary: `${newName} is a ${cat.appearance.furColor} RiverClan warrior with ${cat.appearance.markings}.`,
       story:
         cat.origin === 'kittypet'
@@ -527,7 +629,7 @@ export const riverClanContent: ClanContentProvider = {
 
       if (role === 'apprentice') {
         return {
-          story: `${kitName} is a RiverClan apprentice learning the river ways after being born${relationLine}.`,
+          story: `${kitName} is a RiverClan apprentice learning to swim and fish after being born${relationLine}.`,
           backstory: `${kitName} was born in RiverClan and later received their apprentice name in a clan ceremony.`,
           ageLabel: moonAge < 8 ? 'young apprentice' : 'apprentice',
         }
@@ -563,9 +665,11 @@ export const riverClanContent: ClanContentProvider = {
     describePredatorRaid: (event) => {
       switch (event.kind) {
         case 'dog-raid':
-          return 'A hostile dog is on the island camp. RiverClan is holding the bank paths and trying to keep it away from the dens.'
+          return 'A dog has splashed across to the island camp. RiverClan is holding the bank paths and keeping it away from the reed dens.'
         case 'badger-raid':
-          return 'A badger is tearing through camp. RiverClan is forcing it back toward the crossings before it can break the den line.'
+          return 'A badger has blundered over the stepping stones into camp. RiverClan is forcing it back toward the crossing before it reaches the nursery.'
+        case 'rat-attack':
+          return 'Rats are swarming through camp from every side. RiverClan is fighting back to back until the pack breaks.'
         case 'fox-raid':
           return 'A fox is slipping through the reeds and testing the bank line while RiverClan closes ranks around camp.'
         default:
@@ -610,54 +714,54 @@ export const riverClanContent: ClanContentProvider = {
     generatedNarrativeData: {
       outsider: {
         names: [
-          'Reed',
           'Minnow',
-          'Rush',
+          'Rill',
           'Marsh',
-          'Pike',
-          'Willow',
+          'Roach',
           'Heron',
           'Flint',
-          'Drift',
-          'Sorrel',
-          'Bracken',
-          'Cedar',
-          'Otter',
+          'Eddy',
+          'Snipe',
           'Mallow',
           'Slate',
-          'Gorse',
-          'Pebble',
-          'Rowan',
-          'Sedge',
-          'Thistle',
-          'Moss',
-          'Dusk',
-          'Ripple',
-          'Briar',
-          'Tawny',
+          'Broom',
+          'Cobble',
+          'Flag',
+          'Sloe',
+          'Brine',
           'Wren',
-          'Aspen',
-          'Cinder',
           'Hollow',
-          'Clover',
           'Fallow',
-          'Kestrel',
-          'Nettle',
           'Plover',
-          'Rain',
           'Tern',
-          'Soot',
-          'Cloud',
-          'Fawn',
-          'Lark',
-          'Stone',
-          'Fern',
-          'Mink',
-          'Bramble',
-          'Rook',
-          'Cress',
           'Loam',
           'Aster',
+          'Teal',
+          'Grebe',
+          'Burr',
+          'Cricket',
+          'Dace',
+          'Eel',
+          'Fennel',
+          'Gale',
+          'Hazel',
+          'Kite',
+          'Linnet',
+          'Midge',
+          'Newt',
+          'Osier',
+          'Pipit',
+          'Quill',
+          'Rook',
+          'Sable',
+          'Tansy',
+          'Umber',
+          'Vetch',
+          'Whin',
+          'Yarrow',
+          'Bittern',
+          'Curlew',
+          'Shrike',
         ],
         ageLabels: ['young adult outsider', 'adult outsider', 'seasoned outsider', 'rangy outsider'],
         arrivalSummaries: [
@@ -882,44 +986,50 @@ export const riverClanContent: ClanContentProvider = {
     warriorNames: {
       genericPrefixes: RIVERCLAN_GENERIC_PREFIXES,
       genericSuffixes: RIVERCLAN_GENERIC_SUFFIXES,
-      clanReadyKittypetPrefixes: ['Maple', 'Clover', 'Juniper', 'Olive', 'Fig', 'Pepper', 'Poppy', 'Daisy', 'Cricket', 'Sunny', 'Sprout'],
+      clanReadyKittypetPrefixes: ['Maple', 'Fig', 'Pepper', 'Cricket', 'Sprout', 'Nori', 'Pickle'],
       furColorPrefixes: {
-        gray: ['Mist', 'Fog', 'Pebble', 'Silver', 'Brook'],
-        dark: ['Shade', 'Night', 'Soot', 'Smoke', 'Crow'],
-        brown: ['Mud', 'Otter', 'Mink', 'Bracken', 'Briar'],
-        white: ['Foam', 'Shell', 'Dapple', 'Frost', 'Ivory'],
-        gold: ['Tawny', 'Sun', 'Honey', 'Dawn', 'Sedge'],
+        gray: ['Fog', 'Cobble', 'Heron', 'Slate', 'Grebe'],
+        dark: ['Eel', 'Coot', 'Sloe', 'Peat', 'Murk'],
+        brown: ['Bittern', 'Mink', 'Snipe', 'Marsh', 'Silt'],
+        white: ['Foam', 'Egret', 'Swan', 'Gull', 'Froth'],
+        gold: ['Flag', 'Carp', 'Iris', 'Barley', 'Kingcup'],
       },
       patternPrefixes: {
-        'spotted-tabby': ['Speckle', 'Dapple', 'Leopard', 'Spot'],
-        mottled: ['Mottle', 'Patch', 'Sedge', 'Otter'],
-        smoky: ['Smoke', 'Soot', 'Ash', 'Shade'],
-        solid: ['Rain', 'Stone', 'Mist', 'Ripple'],
+        'spotted-tabby': ['Tench', 'Roach', 'Rudd', 'Dace'],
+        mottled: ['Gravel', 'Bream', 'Shingle', 'Loach'],
+        smoky: ['Fog', 'Haze', 'Drizzle', 'Murk'],
+        solid: ['Shoal', 'Eddy', 'Brook', 'Teal'],
       },
       eyeColorPrefixes: {
-        green: ['Willow', 'Moss', 'Reed', 'Fern'],
-        blue: ['Ripple', 'Ice', 'Brook', 'Wave'],
-        amber: ['Sedge', 'Dawn', 'Otter', 'Honey'],
+        green: ['Cress', 'Osier', 'Duckweed', 'Rill'],
+        blue: ['Eddy', 'Brook', 'Glint', 'Teal'],
+        amber: ['Flag', 'Snipe', 'Tansy', 'Iris'],
       },
       buildPrefixes: {
-        broad: ['Stone', 'Boulder', 'Otter'],
-        light: ['Swift', 'Willow', 'Minnow'],
-        steady: ['Reed', 'Drift', 'Pebble'],
+        broad: ['Torrent', 'Flood', 'Carp'],
+        light: ['Minnow', 'Skimmer', 'Midge'],
+        steady: ['Eddy', 'Cobble', 'Marsh'],
       },
       tailSuffixes: {
-        plumed: ['tail', 'feather', 'plume'],
-        bushy: ['tail', 'fur', 'pelt'],
+        plumed: ['feather', 'reed', 'song'],
+        bushy: ['fur', 'pelt', 'foot'],
         sleek: ['stream', 'reed', 'whisker'],
       },
       buildSuffixes: {
-        broad: ['claw', 'pelt', 'shoulder'],
-        light: ['step', 'skip', 'leap'],
+        broad: ['claw', 'pelt', 'splash'],
+        light: ['step', 'leap', 'shine'],
         steady: [],
       },
-      boldSuffixes: ['claw', 'storm', 'leap'],
+      boldSuffixes: ['claw', 'leap', 'storm'],
       patientSuffixes: ['watch', 'pool', 'current'],
-      playfulSuffixes: ['splash', 'skip', 'song'],
+      playfulSuffixes: ['splash', 'song', 'leap'],
       socialSuffixes: ['song', 'heart', 'whisker'],
+    },
+    // Pikepaw and Primrosepaw never reach a warrior ceremony in the books, so theirs are generated.
+    canonWarriorNames: {
+      Shadepaw: 'Shadepelt',
+      Heavypaw: 'Heavystep',
+      Reedpaw: 'Reedwhisker',
     },
     createGeneratedEventCanonNote: (origin) => ({
       source: 'Generated RiverClan event',

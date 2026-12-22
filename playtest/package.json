@@ -1,0 +1,9 @@
+{
+  "name": "isocats-playtest",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.23.16"
+  }
+}

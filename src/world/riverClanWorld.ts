@@ -1,5 +1,6 @@
-import type { Vector3Like } from '../types'
-import type { ClanWorldProvider } from './clanWorld'
+import type { DenStyle, Vector3Like } from '../types'
+import type { ClanWorldProvider, TerrainCliffWallDescriptor } from './clanWorld'
+import { applyDenStyles } from './clanWorldAuthoring'
 import { CAMP_OBJECTS, CAMP_RADIUS, FALLEN_MARKER_ANCHORS, INITIAL_PREY } from './campLayout'
 import { RIVERCLAN_WATER_SPAN_MULTIPLIER } from './layoutConstants'
 import {
@@ -7,6 +8,7 @@ import {
   ISLAND_TOP_CAP_OFFSET,
   ISLAND_TOP_INSET,
   ISLAND_TOP_RADIUS,
+  RIVERCLAN_INLAND_POOL_WATER_FEATURES,
   RIVERCLAN_LAND_BRIDGE_LANDFORM,
   RIVERCLAN_NORTH_BANK_LANDFORM,
   clampRiverClanPointToPlayableArea,
@@ -18,6 +20,39 @@ import {
   projectPointToRiverClanFishWaterBand,
   projectPointToRiverClanWaterEdge,
 } from './terrain'
+
+// Dens are woven from reeds and willow, except the leader's, which sits among an old willow's roots.
+const RIVER_DEN_STYLES: Readonly<Record<string, DenStyle>> = {
+  'warrior-nest-east': 'reed-weave',
+  'warrior-nest-west': 'reed-weave',
+  'nursery-nest': 'reed-weave',
+  'leader-den': 'root-hollow',
+  'apprentice-nest': 'reed-weave',
+  'elders-nest': 'reed-weave',
+  'medicine-den': 'reed-weave',
+}
+
+// The island itself is low and has no cliffs. The only sheer rock in the territory is the gorge on the
+// WindClan border, so its face closes off the north bank just past the ground cats can reach (z = -125.4).
+const RIVER_CLIFF_WALLS: readonly TerrainCliffWallDescriptor[] = [
+  {
+    id: 'windclan-border-gorge',
+    points: [
+      { x: -112, z: -129.5 },
+      { x: -78, z: -128.4 },
+      { x: -44, z: -130.2 },
+      { x: -10, z: -128.6 },
+      { x: 26, z: -130 },
+      { x: 62, z: -128.4 },
+      { x: 108, z: -129.8 },
+    ],
+    height: 7,
+    topDepth: 10,
+    raisedSide: 'left',
+    material: 'grey-rock',
+    topVegetation: 'grass',
+  },
+]
 
 const RIVER_CAMERA_DISTANCE_PADDING = 4
 const RIVER_FOCUS_CLAMP_INSET = 1.6
@@ -64,7 +99,7 @@ export const riverClanWorld: ClanWorldProvider = {
   clanId: 'river',
   layout: {
     campRadius: CAMP_RADIUS,
-    createCampObjects: () => structuredClone(CAMP_OBJECTS),
+    createCampObjects: () => applyDenStyles(structuredClone(CAMP_OBJECTS), RIVER_DEN_STYLES),
     createInitialPrey: () => structuredClone(INITIAL_PREY),
     createFallenMarkerAnchors: () => structuredClone(FALLEN_MARKER_ANCHORS),
   },
@@ -73,7 +108,10 @@ export const riverClanWorld: ClanWorldProvider = {
     bottomRadius: ISLAND_BOTTOM_RADIUS,
     topInset: ISLAND_TOP_INSET,
     topCapOffset: ISLAND_TOP_CAP_OFFSET,
-    stripLandforms: [RIVERCLAN_LAND_BRIDGE_LANDFORM, RIVERCLAN_NORTH_BANK_LANDFORM],
+    // The first strip also sets the general ground tint, so the grassy bank goes first.
+    stripLandforms: [RIVERCLAN_NORTH_BANK_LANDFORM, RIVERCLAN_LAND_BRIDGE_LANDFORM],
+    waterFeatures: RIVERCLAN_INLAND_POOL_WATER_FEATURES,
+    cliffWalls: RIVER_CLIFF_WALLS,
     getEdgeRadius: islandEdgeRadius,
     getSurfaceHeight: getRiverClanSurfaceHeight,
     isPointInWater: isPointInRiverClanWater,

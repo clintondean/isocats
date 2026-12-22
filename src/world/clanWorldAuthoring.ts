@@ -1,4 +1,4 @@
-import type { HerbKind, MarkerVariant, PreyKind, PreyState, TreeVariant, Vector3Like, WorldObject } from '../types'
+import type { DenStyle, HerbKind, MarkerVariant, PreyKind, PreyState, TreeVariant, Vector3Like, WorldObject } from '../types'
 import type { ClanWorldSpawnProvider, ClanWorldTerrainProvider } from './clanWorld'
 import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from './layoutConstants'
 
@@ -261,4 +261,15 @@ export function createAuthoredSpawnProvider(config: AuthoredSpawnConfig): ClanWo
       }
     },
   }
+}
+/** Sets den styles on already-built camp objects. Throws on an id that is not in the layout. */
+export function applyDenStyles(objects: WorldObject[], stylesByObjectId: Readonly<Record<string, DenStyle>>): WorldObject[] {
+  for (const [objectId, denStyle] of Object.entries(stylesByObjectId)) {
+    const object = objects.find((candidate) => candidate.id === objectId)
+    if (!object) {
+      throw new Error(`Den style set for unknown camp object "${objectId}".`)
+    }
+    object.denStyle = denStyle
+  }
+  return objects
 }
