@@ -37,11 +37,43 @@ const DEFAULT_OBJECT_PHYSICS: Record<EnvironmentKind, WorldObjectPhysics> = {
 
 const mergePhysics = (base: WorldObjectPhysics, override?: WorldObjectPhysics): WorldObjectPhysics => ({ ...base, ...override })
 
+interface CachedObjectPhysics {
+  kind: EnvironmentKind
+  radius: number
+  physics: WorldObjectPhysics | undefined
+  resolved: ResolvedWorldObjectPhysics
+}
+
+interface CachedWalkableSurface {
+  x: number
+  z: number
+  terrain: ClanWorldTerrainProvider
+  resolved: ResolvedWorldObjectPhysics
+  surface: WalkableSurface | null
+}
+
+// Movement asks for these for every object on every step of every cat, and an object's kind,
+// size and place almost never change. Each entry remembers what it was worked out from, so a
+// changed object is simply worked out again.
+const physicsCache = new WeakMap<WorldObject, CachedObjectPhysics>()
+const walkableSurfaceCache = new WeakMap<WorldObject, CachedWalkableSurface>()
+
 export const resolveWorldObjectPhysics = (object: WorldObject): ResolvedWorldObjectPhysics => {
+  const cached = physicsCache.get(object)
+  if (cached && cached.kind === object.kind && cached.radius === object.radius && cached.physics === object.physics) {
+    return cached.resolved
+  }
+
+  const resolved = computeWorldObjectPhysics(object)
+  physicsCache.set(object, { kind: object.kind, radius: object.radius, physics: object.physics, resolved })
+  return resolved
+}
+
+const computeWorldObjectPhysics = (object: WorldObject): ResolvedWorldObjectPhysics => {
   const physics = mergePhysics(DEFAULT_OBJECT_PHYSICS[object.kind], object.physics)
   const interactionPadding = physics.interactionPadding ?? 0.36
 
-  return {
+  return Object.freeze({
     behavior: physics.behavior ?? 'blocking',
     placementYOffset: physics.placementYOffset ?? 0,
     visualRadius: Math.max(0, object.radius * (physics.visualRadiusScale ?? 0.8)),
@@ -49,7 +81,7 @@ export const resolveWorldObjectPhysics = (object: WorldObject): ResolvedWorldObj
     interactionRadius: Math.max(0.55, object.radius * (physics.interactionRadiusScale ?? 0.72) + interactionPadding),
     walkableSurfaceOffset: physics.walkableSurfaceOffset ?? 0,
     walkableRadius: Math.max(0, object.radius * (physics.walkableRadiusScale ?? physics.solidRadiusScale ?? 0.5)),
-  }
+  })
 }
 
 export const getObjectPlacementY = (object: WorldObject, terrain: ClanWorldTerrainProvider): number => {
@@ -66,11 +98,18 @@ export const getObjectWalkableSurface = (object: WorldObject, terrain: ClanWorld
     return null
   }
 
-  return {
+  const cached = walkableSurfaceCache.get(object)
+  if (cached && cached.resolved === physics && cached.terrain === terrain && cached.x === object.position.x && cached.z === object.position.z) {
+    return cached.surface
+  }
+
+  const surface: WalkableSurface = Object.freeze({
     objectId: object.id,
     surfaceY: getObjectPlacementY(object, terrain) + physics.walkableSurfaceOffset,
     radius: Math.max(0.8, physics.walkableRadius),
-  }
+  })
+  walkableSurfaceCache.set(object, { x: object.position.x, z: object.position.z, terrain, resolved: physics, surface })
+  return surface
 }
 
 export const getStandableSurfaceHeight = (
@@ -104,7 +143,10 @@ export const resolvePointOutsideSolidObjects = (
   let resolvedX = x
   let resolvedZ = z
 
-  for (const object of objects) {
+  // Runs for every object on every step of every cat, and almost never finds an overlap, so the
+  // common case is kept to a few multiplications.
+  for (let index = 0; index < objects.length; index += 1) {
+    const object = objects[index]
     const physics = resolveWorldObjectPhysics(object)
     if (physics.behavior !== 'blocking' || physics.solidRadius <= 0) {
       continue
@@ -113,7 +155,10 @@ export const resolvePointOutsideSolidObjects = (
     const minDistance = physics.solidRadius + actorRadius
     const dx = resolvedX - object.position.x
     const dz = resolvedZ - object.position.z
-    let distance = Math.hypot(dx, dz)
+    if (dx * dx + dz * dz >= minDistance * minDistance) {
+      continue
+    }
+    const distance = Math.hypot(dx, dz)
     if (distance >= minDistance) {
       continue
     }

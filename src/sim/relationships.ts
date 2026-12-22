@@ -150,7 +150,10 @@ export function applyRelationshipDelta(
 export function decayRelationships(cat: CatState, deltaMs: number): void {
   const tensionDecay = deltaMs * 0.0012
 
-  for (const relationship of Object.values(cat.relationships)) {
+  // Runs for every cat on every step; for-in visits the same entries without building a list first.
+  const relationships = cat.relationships
+  for (const otherId in relationships) {
+    const relationship = relationships[otherId]
     relationship.tension = clampMeter(relationship.tension - tensionDecay)
   }
 }
@@ -206,11 +209,14 @@ export function deriveMood(cat: CatState): string {
 }
 
 export function averageRelationshipTension(cat: CatState): number {
-  const values = Object.values(cat.relationships)
-  if (values.length === 0) {
-    return 0
+  const relationships = cat.relationships
+  let sum = 0
+  let count = 0
+  for (const otherId in relationships) {
+    sum += relationships[otherId].tension
+    count += 1
   }
-  return values.reduce((sum, relationship) => sum + relationship.tension, 0) / values.length
+  return count === 0 ? 0 : sum / count
 }
 
 export function relationshipSortValue(relationship: RelationshipState): number {

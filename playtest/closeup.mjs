@@ -1,14 +1,14 @@
-// usage: node closeup.mjs <clan> <tag> <steps file>   needs the dev server on 4173; exposes the game as window.__game via route patching only
+// usage: node closeup.mjs <clan> <tag> <steps file>   needs the dev server on 4173 (PORT=); GPU=1 uses the real graphics card (UNCAPPED=1 lifts the frame-rate cap, DPR=2 sets display scaling); exposes the game as window.__game via route patching only
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 const [clan, tag, stepsFile = './steps/camps-and-drink.mjs'] = process.argv.slice(2)
 const outDir = path.resolve('out'); fs.mkdirSync(outDir, { recursive: true })
-const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+const browser = await chromium.launch({ channel: 'msedge', headless: true, args: process.env.GPU ? ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=d3d11', ...(process.env.UNCAPPED ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 const bail = async (e) => { console.log('BAIL', e?.stack ?? e); await browser.close().catch(() => {}); process.exit(1) }
 process.on('uncaughtException', bail); process.on('unhandledRejection', bail); process.on('SIGTERM', () => bail('SIGTERM')); setTimeout(() => bail('time limit'), Number(process.env.LIMIT ?? 230) * 1000).unref()
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }); page.setDefaultTimeout(240000)
+const page = await browser.newPage({ viewport: { width: Number((process.env.VIEW ?? '1440x900').split('x')[0]), height: Number((process.env.VIEW ?? '1440x900').split('x')[1]) }, deviceScaleFactor: Number(process.env.DPR ?? 1) }); page.setDefaultTimeout(240000)
 const logs = []
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) logs.push(`[${m.type()}] ${m.text()}`) })
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.stack || e.message}`))
@@ -17,8 +17,11 @@ await page.route(/\/src\/engine\/game\.ts/, async (route) => {
   const r = await route.fetch(); let b = await r.text()
   b = b.replace('this.configureRenderer();', 'globalThis.__game = this; globalThis.__prep?.(this); this.configureRenderer();')
   b = b.replace('Math.min(40, rawFrameDeltaMs)', 'Math.min(250, rawFrameDeltaMs)')
+  if (process.env.ANTIALIAS === '0') b = b.replace('antialias: true', 'antialias: false')
   await route.fulfill({ response: r, body: b })
 })
+// COUNT_PROGRAMS=1 counts, per kind of object and material, how often three.js has to re-resolve a shader (window.__gp).
+if (process.env.COUNT_PROGRAMS) await page.route(/deps\/three\.js/, async (route) => { const r = await route.fetch(); let b = await r.text(); b = b.replace('function getProgram(material, scene, object) {', 'function getProgram(material, scene, object) { { const G = (globalThis.__gp ??= {}); const k = object.type + "|" + material.type + "|transparent=" + material.transparent + "|v=" + material.version + "|" + (object.name || object.parent?.type); G[k] = (G[k] ?? 0) + 1 }'); await route.fulfill({ response: r, body: b }) })
 await page.addInitScript(() => {
   const S = (window.__gl = { draws: 0, tris: 0 })
   for (const P of [WebGL2RenderingContext.prototype]) {

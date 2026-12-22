@@ -173,7 +173,7 @@ export class RatPackVisual {
     }
     this.highlight = new Mesh(
       new RingGeometry(1.7, 2.1, 32),
-      new MeshStandardMaterial({ color: 0xf0d189, emissive: 0x3f2f14, side: DoubleSide, transparent: true, opacity: 0, depthWrite: false }),
+      new MeshStandardMaterial({ color: 0xf0d189, emissive: 0x3f2f14, side: DoubleSide, forceSinglePass: true, transparent: true, opacity: 0, depthWrite: false }),
     )
     this.highlight.rotation.x = -Math.PI / 2
     this.highlight.position.y = 0.05
