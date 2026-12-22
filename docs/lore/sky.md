@@ -54,3 +54,55 @@ Ages in moons, personality and everyday behaviour are gameplay choices.
 - Gameplay inventions: Daylight Hollow, Training Strip, moss store, sunning slab, exact positions of trails, herbs and most trees.
 
 Not reachable: TV Tropes, Toyhouse and KidzSearch (403), Fandom (not fetched, per the brief). No allegiance list for SkyClan's Destiny was found.
+
+## Verification pass, 22 December 2026
+
+Sources added in this pass
+- [GN] warriorcats.com/content/article/graphic-novel-allegiances-tpb (official; the allegiance pages of the three Prophecies Begin
+  graphic novels, published as images and read by eye). Volume 1 = Into the Wild, volume 2 = Fire and Ice, volume 3 = A Dangerous Path
+  moment. The wording follows the novels' lists but the lists are shortened, and eye colours come from the drawn portraits.
+- [WC-P] warriorcats.com/clans-cats/cats/<name> (official profiles). Coat and eye colour are shown only as colour swatches, read by eye.
+- [GR] goodreads.com/characters/<id> (reader-written; fetched). [WB] wikibin.org/articles/list-of-<clan>-cats.html (old Wikipedia list; fetched).
+- [WS] text summarised by WebSearch; the pages behind it were not opened.
+- Not used: warriors.fandom.com (blocked, per the brief); warriorcats.wiki (its robots.txt refuses this kind of reader); the publisher's
+  site (refuses automated readers); TV Tropes, BlogClan, Silverpelt, EverybodyWiki (403). Full-text copies of the novels that search
+  engines surface look unauthorised and were not opened, so no printed allegiance page was read directly.
+
+No value in the SkyClan roster was changed. What moved is the confidence.
+
+| Item | Value in game | Source | Confidence |
+|---|---|---|---|
+| Leafstar | brown-and-cream tabby, amber | [WC-P] leafstar (eye swatch yellow-amber); [BC]; [WS] of the SkyClan's Destiny allegiances | good (official) |
+| Echosong | silver tabby, green | [WC-P] echosong (eye swatch green); [BC] | good (official) |
+| Billystorm | ginger-and-white, green | [WC-P] billystorm: coat swatch ginger and white, eye swatch green, mate Leafstar | good (official); was memory |
+| Sharpclaw | dark ginger (tabby), green | [BC] dark ginger, green eyes; [WS] of the allegiances "dark ginger tom". "Tabby" rests on one search text | pelt and eyes fair; tabby unconfirmed |
+| Waspwhisker | gray-and-white | [WS] of the allegiances "gray-and-white tom" | fair, one source; was memory. Eyes unconfirmed |
+| Fallowfern | pale brown, queen | [WS] of the allegiances "pale brown she-cat", mother of Waspwhisker's kits. One fan page gives blue eyes (game has green) | fair; eyes unconfirmed |
+| Lichenfur | mottled gray she-cat, elder | [WS] of the allegiances | fair, one source; was memory. Eyes unconfirmed |
+| Patchfoot, Petalnose, Sparrowpelt, Clovertail, Rockshade, Bouncefire, Tinycloud | as in the table above | [BC] (pelts) | pelts fair; eyes unconfirmed |
+| Cherrytail | tortoiseshell-and-white | [BC] says tortoiseshell; the white is still memory | unconfirmed |
+| Ebonyclaw | black, green | earlier [WS] only | unconfirmed |
+| Nettlekit, Plumkit, Rabbitkit, Creekkit | as above | earlier [WS]; parentage also on warriorcatsfamilytree.com/cat/waspwhisker (fetched) | parentage fair; coats and eyes unconfirmed |
+
+Mint and Sage, settled as far as the sources go: [BC] says the Firestar's Quest cast list gives Mint as a gray tabby she-cat and
+Sage as a pale gray tom, while that book's story text has them the other way round. The later book and later names follow the cast
+list (Sagepaw a tom, Mintpaw a she-cat; [ATT] calls Mintpaw Petalnose's daughter). Both are Petalnose's kits by Rainfur ([BC], [ATT]).
+The game follows the cast list. Confidence fair; the SkyClan's Destiny allegiance page would close it.
+
+A naming slip to know about: [WS] says Waspwhisker was first called Hunchfoot, and an early printing of the allegiances names
+Fallowfern as mother of "Hunchfoot's" kits.
+
+### Places
+- Real, with sources: Skyrock, Rockpile, Whispering Cave, cave dens in the cliff (official, above). A fan guide (wattpad.com/amp/295683054,
+  fetched) adds: warriors' den the highest cave, elders' den below it, nursery below that, apprentices' den lower and apart,
+  medicine den lowest and nearest the water, leader's den at the cliff foot by the Skyrock trail. It also names an abandoned
+  warehouse at the edge of the territory.
+- Training Strip: the name is invented, the place is not. [WS] of the fan wiki describes a training area further up the gorge where
+  the cliff curves back and leaves a wide sandy space between cliff and river, with a dead twisted tree at one end. The books seem
+  to call it only "the training area". Proposed name: "Training Area". Not renamed: one weak source.
+- Daylight Hollow: no source shows a separate resting place for daylight warriors; they go home at dusk and share the warriors'
+  cave by day. Proposed: rename the object to a second warriors' cave ("Lower Warriors' Cave") and keep the description's point that
+  daylight warriors rest there. Not renamed: nothing sourced to rename it to.
+
+Still needs the book: SkyClan's Destiny, the allegiance pages at the front, for every eye colour not marked official, Sharpclaw's
+tabby, Cherrytail's white, Ebonyclaw, and the kits' coats.

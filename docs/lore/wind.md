@@ -56,3 +56,37 @@ Camp and territory
   the south-west and the gorge in the west. Not changed; see report.
 - Prey: rabbits and hares sourced (search). Mice sourced at the barn [C]. The named moor birds are from memory.
 - Herb uses: only burdock root against rat bites is stated in WindClan text, and that is from memory.
+
+## Verification pass, 22 December 2026
+
+Sources added in this pass
+- [GN] warriorcats.com/content/article/graphic-novel-allegiances-tpb (official; the allegiance pages of the three Prophecies Begin
+  graphic novels, published as images and read by eye). Volume 1 = Into the Wild, volume 2 = Fire and Ice, volume 3 = A Dangerous Path
+  moment. The wording follows the novels' lists but the lists are shortened, and eye colours come from the drawn portraits.
+- [WC-P] warriorcats.com/clans-cats/cats/<name> (official profiles). Coat and eye colour are shown only as colour swatches, read by eye.
+- [GR] goodreads.com/characters/<id> (reader-written; fetched). [WB] wikibin.org/articles/list-of-<clan>-cats.html (old Wikipedia list; fetched).
+- [WS] text summarised by WebSearch; the pages behind it were not opened.
+- Not used: warriors.fandom.com (blocked, per the brief); warriorcats.wiki (its robots.txt refuses this kind of reader); the publisher's
+  site (refuses automated readers); TV Tropes, BlogClan, Silverpelt, EverybodyWiki (403). Full-text copies of the novels that search
+  engines surface look unauthorised and were not opened, so no printed allegiance page was read directly.
+
+| Item | Was | Now | Source | Confidence |
+|---|---|---|---|---|
+| Emberkit, Willowkit origin | "outside the novels" | unchanged | [WS]: they come from the "Missing Kits" material, a fan-forum series of unnamed litters that an author confirmed privately, later carried on the official website's family tree (launched January 2019). They are not in any novel's text or allegiances | fair; origin is from search text only |
+| Novel kits for this moment | - | none exist | [GN] vol. 3 and [WS] of The Darkest Hour's list show queens Ashfoot, Morningflower, Whitetail with no kits named. Gorsepaw (Morningflower's son) is already an apprentice. Crowkit's litter is announced later, in Firestar's Quest | fair |
+| Tallstar, Deadfoot, Mudclaw, Onewhisker, Morningflower | as listed above | unchanged | [GN]: black-and-white tom with a very long tail; black tom with a twisted paw; mottled dark brown tom; young brown tabby tom (apprentice Gorsepaw); tortoiseshell queen | good (official) |
+| Onewhisker eyes | amber (memory) | unchanged | [GR] amber; [GN] portrait yellow-amber | fair |
+| Deadfoot eyes | green (disputed) | unchanged | [GN] portrait green; [GR] bright blue | still disputed; official art supports green |
+
+So the choice is between two kits that are official-website canon but not novel canon, or no kits at all. They were kept.
+
+## Directions (official map)
+The official forest-map articles (warriorcats.com/content/article/the-forest-map-windclan and -shadowclan) carry crops of the
+books' map with numbered places. The WindClan article says Outlook Rock is east of the camp, and the crop shows it to the right of
+the camp, so the map has north at the top.
+- Highstones: drawn above (north of) the WindClan camp and up-left (north-west) of Fourtrees, past the farm, which is north-west of
+  the camp. The text says it lies beyond WindClan's land. Seen from the middle of the forest it is north-west.
+- Carrionplace: drawn north of the Thunderpath and up-left (north-west) of the ShadowClan camp, on the top-right quarter of the
+  whole map. Seen from the middle of the forest it is north to north-east.
+- The game has Highstones north and Carrionplace north-east. Both fit the official map loosely; "west" fits Highstones only as
+  "north-west". Nothing in the game was changed.
