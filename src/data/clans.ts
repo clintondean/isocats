@@ -52,7 +52,7 @@ export const CLANS: Record<ClanId, ClanSummary> = {
   river: {
     name: 'RiverClan',
     terrain: 'Reeds, streams, and island camp',
-    detail: 'The current playable slice, centered on RiverClan camp and its hunting waters.',
+    detail: 'An island camp ringed by reeds, with fish-rich shallows and stepping stones to the far bank.',
     implemented: true,
     availableLabel: 'Playable now',
     map: {
@@ -105,8 +105,8 @@ export const CLANS: Record<ClanId, ClanSummary> = {
   },
   sky: {
     name: 'SkyClan',
-    terrain: 'Gorge cliffs and pine-brushed ledges',
-    detail: 'A steep gorge territory with rocky ledges, sparse pines, and narrow crossing paths cut above the drop.',
+    terrain: 'Sandstone gorge and cliff caves',
+    detail: 'A far-off sandstone gorge with a river rising at its head, cave dens in the cliffs, and trees for leaping hunters above.',
     implemented: true,
     availableLabel: 'Playable now',
     map: {

@@ -1,5 +1,5 @@
 import type { Vector3Like } from '../types'
-import type { TerrainStripLandformDescriptor, TerrainWaterFeatureDescriptor } from './clanWorld'
+import type { TerrainCliffWallDescriptor, TerrainStripLandformDescriptor, TerrainWaterFeatureDescriptor } from './clanWorld'
 import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from './layoutConstants'
 
 // WindClan moorland terrain (first-arc canon): open, treeless rolling uplands
@@ -7,8 +7,8 @@ import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from './layoutCon
 // object copy: +x = east, +z = north. The gorge (with the river far below)
 // falls away along the western boundary toward RiverClan, Fourtrees sits in
 // the southwest corner, the Twoleg farm and the long rise toward Highstones
-// hold the northern edge, and the camp is a sandy, gorse-walled hollow in the
-// open heart of the moor.
+// hold the northern edge, and the camp is a sandy hollow ringed by gorse and
+// heather in the open heart of the moor.
 export const WINDCLAN_WORLD_SCALE = 1.35
 
 const scale = (value: number): number => value * WORLD_LAYOUT_SCALE * WINDCLAN_WORLD_SCALE
@@ -38,8 +38,8 @@ const WINDCLAN_BASE_SOUTH_EDGE_Z = scale(-44)
 const WINDCLAN_BASE_NORTH_EDGE_Z = scale(45)
 const WINDCLAN_BOUNDARY_MARGIN = scale(0.9)
 
-const WINDCLAN_HOLLOW_RADIUS_X = scale(13)
-const WINDCLAN_HOLLOW_RADIUS_Z = scale(11)
+const WINDCLAN_HOLLOW_RADIUS_X = scale(15)
+const WINDCLAN_HOLLOW_RADIUS_Z = scale(13)
 const WINDCLAN_HOLLOW_WALL_WIDTH = 0.22
 const WINDCLAN_INTERNAL_WATER_SURFACE_Y = LAND_SURFACE_Y - 0.34
 const WINDCLAN_STREAM_HALF_WIDTH = scale(1.7)
@@ -56,13 +56,33 @@ const WINDCLAN_STREAM_POINTS = [
   { x: scale(-12.0), z: scale(21.0) },
   { x: scale(-21.0), z: scale(16.0) },
   { x: scale(-30.0), z: scale(12.5) },
-  { x: scale(-38.0), z: scale(10.5) },
+  { x: scale(-40.0), z: scale(10.0) },
+  { x: scale(-47.5), z: scale(9.0) },
 ] as const
 
 const WINDCLAN_POOL_FEATURES = [
-  { id: 'moor-spring', center: { x: scale(23.0), z: scale(4.0) }, radiusX: scale(3.0), radiusZ: scale(2.5), depth: 0.24 },
-  { id: 'rain-hollow', center: { x: scale(26.0), z: scale(-26.0) }, radiusX: scale(2.8), radiusZ: scale(2.3), depth: 0.2 },
+  { id: 'moor-spring', center: { x: scale(28.0), z: scale(6.0) }, radiusX: scale(3.0), radiusZ: scale(2.5), depth: 0.24 },
+  { id: 'rain-hollow', center: { x: scale(26.0), z: scale(-32.0) }, radiusX: scale(2.8), radiusZ: scale(2.3), depth: 0.2 },
+  { id: 'peat-pool', center: { x: scale(-22.0), z: scale(-12.0) }, radiusX: scale(2.5), radiusZ: scale(2.1), depth: 0.2 },
 ] as const
+
+// The river runs through the gorge just beyond the western edge of the moor. Both the river
+// strip and the far wall are scenery: they lie outside the walkable ground, and a cat can
+// only look down at them from the rim.
+const WINDCLAN_GORGE_RIVER_X = -51.5
+const WINDCLAN_GORGE_FAR_WALL_X = -54.2
+const WINDCLAN_GORGE_Z = [-24, -15, -6, 3, 12, 21, 29] as const
+const gorgeWander = (z: number): number => Math.sin(z * 0.21 + 0.6) * 0.7
+
+export const WINDCLAN_GORGE_WALL: TerrainCliffWallDescriptor = {
+  id: 'windclan-gorge-far-wall',
+  points: WINDCLAN_GORGE_Z.map((z) => ({ x: scale(WINDCLAN_GORGE_FAR_WALL_X + gorgeWander(z)), z: scale(z) })),
+  height: 2.6,
+  topDepth: scale(5),
+  raisedSide: 'right',
+  material: 'grey-rock',
+  topVegetation: 'grass',
+}
 
 export const WINDCLAN_WATER_FEATURES: readonly TerrainWaterFeatureDescriptor[] = [
   {
@@ -72,6 +92,14 @@ export const WINDCLAN_WATER_FEATURES: readonly TerrainWaterFeatureDescriptor[] =
     halfWidth: WINDCLAN_STREAM_HALF_WIDTH,
     bankHalfWidth: WINDCLAN_STREAM_HALF_WIDTH + scale(1.5),
     waterY: WINDCLAN_INTERNAL_WATER_SURFACE_Y + 0.03,
+  },
+  {
+    id: 'windclan-gorge-river',
+    kind: 'stream',
+    points: WINDCLAN_GORGE_Z.map((z) => ({ x: scale(WINDCLAN_GORGE_RIVER_X + gorgeWander(z) * 0.5), z: scale(z) })),
+    halfWidth: scale(1.9),
+    bankHalfWidth: scale(1.9),
+    waterY: LAND_SURFACE_Y - 1.58,
   },
   ...WINDCLAN_POOL_FEATURES.map(({ id, center, radiusX, radiusZ }) => ({
     id,
@@ -86,15 +114,15 @@ export const WINDCLAN_WATER_FEATURES: readonly TerrainWaterFeatureDescriptor[] =
 ]
 
 export const WINDCLAN_CAMP_CENTER: Vector3Like = { x: scale(6), y: LAND_SURFACE_Y, z: scale(-2) }
-export const WINDCLAN_CAMP_ENTRANCE: Vector3Like = { x: scale(-3.5), y: LAND_SURFACE_Y, z: scale(-10) }
+export const WINDCLAN_CAMP_ENTRANCE: Vector3Like = { x: scale(-5), y: LAND_SURFACE_Y, z: scale(-11.5) }
 export const WINDCLAN_TALLROCK_POINT: Vector3Like = { x: scale(8), y: LAND_SURFACE_Y, z: scale(2) }
 export const WINDCLAN_VISITOR_APPROACH_POINT: Vector3Like = { x: scale(-32), y: LAND_SURFACE_Y, z: scale(-28) }
 
 export const WINDCLAN_LANDMARK_POINTS = {
   outlookRock: { x: scale(30), y: LAND_SURFACE_Y, z: scale(18) },
-  fourtrees: { x: scale(-40), y: LAND_SURFACE_Y, z: scale(-36) },
-  gorgeRim: { x: scale(-45), y: LAND_SURFACE_Y, z: scale(9) },
-  badgerSet: { x: scale(-16), y: LAND_SURFACE_Y, z: scale(-24) },
+  fourtrees: { x: scale(-39), y: LAND_SURFACE_Y, z: scale(-34) },
+  gorgeRim: { x: scale(-43), y: LAND_SURFACE_Y, z: scale(3) },
+  badgerSet: { x: scale(-30), y: LAND_SURFACE_Y, z: scale(-15) },
   twolegFarm: { x: scale(-26), y: LAND_SURFACE_Y, z: scale(36) },
   highstonesRise: { x: scale(-6), y: LAND_SURFACE_Y, z: scale(42) },
 } as const
@@ -448,7 +476,7 @@ export const getWindClanTraversalWaypoint = (from: Vector3Like, to: Vector3Like)
     return null
   }
 
-  // Only detour through the gorse-tunnel entrance when it actually leads toward
+  // Only detour through the heather-tunnel entrance when it actually leads toward
   // the destination. If the target sits behind the hollow (the entrance is no
   // closer to it than the cat already is), routing to the entrance would push
   // the cat away from its goal and it would oscillate forever between the
@@ -466,9 +494,39 @@ export const getWindClanTraversalWaypoint = (from: Vector3Like, to: Vector3Like)
   }
 }
 
+// The moor is a strip landform, not a round island, so a purely radial edge
+// would hand shared callers (patrol waypoints, camera focus clamps) points that
+// sit far outside the walkable strip. Pull the radial edge back onto the
+// playable moor so every point derived from it can actually be reached.
+const WINDCLAN_EDGE_INSET = scale(2.4)
+
 export const windClanEdgeRadius = (angle: number, radius: number): number => {
   const modifier = 1 + Math.sin(angle * 2.1 - 0.36) * 0.05 + Math.cos(angle * 3.3 + 0.58) * 0.04 + Math.sin(angle * 5.4 - 0.88) * 0.02
-  return radius * clamp(modifier, 0.9, 1.12)
+  const wanted = radius * clamp(modifier, 0.9, 1.12)
+  const directionX = Math.cos(angle)
+  const directionZ = Math.sin(angle)
+  const fits = (candidate: number): boolean => {
+    const x = directionX * candidate
+    const z = directionZ * candidate
+    return isInsideWindClanTerritory(x, z) && getWindClanBoundaryDistance(x, z) >= WINDCLAN_EDGE_INSET
+  }
+
+  if (fits(wanted)) {
+    return wanted
+  }
+
+  let low = 0
+  let high = wanted
+  for (let iteration = 0; iteration < 14; iteration += 1) {
+    const middle = (low + high) * 0.5
+    if (fits(middle)) {
+      low = middle
+    } else {
+      high = middle
+    }
+  }
+
+  return low
 }
 
 export const WINDCLAN_TERRAIN_LANDFORM: TerrainStripLandformDescriptor = {
@@ -476,6 +534,7 @@ export const WINDCLAN_TERRAIN_LANDFORM: TerrainStripLandformDescriptor = {
   minX: WINDCLAN_MIN_X,
   maxX: WINDCLAN_MAX_X,
   renderSouthShoreline: false,
+  surfaceColor: 0x9c9a5c,
   // The descriptor's "north" edge is the lower-z boundary (Fourtrees side)
   // and its "south" edge is the higher-z boundary (Highstones side).
   getSouthEdgeZ: getWindClanNorthEdgeZ,

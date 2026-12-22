@@ -51,7 +51,7 @@ function includesAny(value: string, needles: readonly string[]): boolean {
   return needles.some((needle) => value.includes(needle))
 }
 
-function getPrefixCandidates(cat: CatState, profile: WarriorNameProfile): string[] {
+export function getPrefixCandidates(cat: CatState, profile: WarriorNameProfile): string[] {
   const prefixes: string[] = []
   const furColor = cat.appearance.furColor.toLowerCase()
   const eyeColor = cat.appearance.eyeColor.toLowerCase()
@@ -96,7 +96,7 @@ function getPrefixCandidates(cat: CatState, profile: WarriorNameProfile): string
   return uniquePreservingOrder([...prefixes, ...profile.genericPrefixes])
 }
 
-function getSuffixCandidates(cat: CatState, profile: WarriorNameProfile): string[] {
+export function getSuffixCandidates(cat: CatState, profile: WarriorNameProfile): string[] {
   const suffixes: string[] = [...profile.genericSuffixes]
 
   suffixes.unshift(...profile.tailSuffixes[cat.appearance.tailProfile])

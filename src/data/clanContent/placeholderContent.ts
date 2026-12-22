@@ -35,6 +35,7 @@ const PREY_BEHAVIOR_BY_KIND: Record<PreyKind, PreyBehaviorProfile> = {
   rabbit: { idleSpeed: 1.08, fleeSpeed: 3.55, alertRadius: 5.8, idleRadius: 0.62, maxRadius: 4.2, zigZag: 0.36 },
   hare: { idleSpeed: 1.14, fleeSpeed: 3.8, alertRadius: 6.1, idleRadius: 0.66, maxRadius: 4.5, zigZag: 0.34 },
   bird: { idleSpeed: 1.12, fleeSpeed: 3.45, alertRadius: 5.7, idleRadius: 0.56, maxRadius: 4, zigZag: 0.48 },
+  rat: { idleSpeed: 0.94, fleeSpeed: 3, alertRadius: 4.8, idleRadius: 0.6, maxRadius: 3.6, zigZag: 0.4 },
 }
 
 const formatPreyLabel = (kind: PreyKind): string =>
@@ -152,6 +153,8 @@ const describePlaceholderPrey = (clanName: string, prey: PreyState): string => {
       return 'A long-striding hare that punishes any hunter who commits too late.'
     case 'bird':
       return 'A quick ground bird that survives on watchfulness and abrupt bursts of flight.'
+    case 'rat':
+      return 'A heavy, sharp-toothed rat that is as likely to bite as to bolt.'
   }
 }
 
@@ -239,6 +242,13 @@ const createPlaceholderEventProvider = (clanName: string): ClanEventProvider => 
           kind: 'predator',
           title: 'A dog bursts into camp',
           message: `The whole camp rallies against the intruder. This fight can badly injure or kill cats.`,
+        }
+      case 'rat-attack':
+        return {
+          tone: 'critical',
+          kind: 'predator',
+          title: 'Rats swarm the camp',
+          message: `A pack of rats is pouring over the camp edge. ${clanName} must hold together, because rat bites fester.`,
         }
       case 'fox-raid':
         return {

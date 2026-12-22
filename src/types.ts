@@ -1,4 +1,4 @@
-export type CatRole = 'leader' | 'deputy' | 'medicine-cat' | 'warrior' | 'apprentice' | 'kit'
+export type CatRole = 'leader' | 'deputy' | 'medicine-cat' | 'warrior' | 'queen' | 'elder' | 'apprentice' | 'kit'
 
 export type ActionCategory = 'self' | 'environment' | 'prey' | 'social'
 
@@ -25,11 +25,33 @@ export type EnvironmentKind =
   | 'sunning-stone'
   | 'stepping-stone'
 
-export type PreyKind = 'fish' | 'frog' | 'water-vole' | 'mouse' | 'shrew' | 'squirrel' | 'lizard' | 'rabbit' | 'hare' | 'bird'
+export type PreyKind = 'fish' | 'frog' | 'water-vole' | 'mouse' | 'shrew' | 'squirrel' | 'lizard' | 'rabbit' | 'hare' | 'bird' | 'rat'
 
 export type TreeVariant = 'default' | 'willow' | 'pine' | 'oak-giant' | 'sycamore' | 'gorse-bush' | 'heather-clump'
 
-export type MarkerVariant = 'default' | 'bramble-wall' | 'fence-line'
+/**
+ * What a den (or medicine den) is built from. Purely visual: the renderer models each one
+ * differently. Unset means a bare nest with no shelter.
+ */
+export type DenStyle =
+  | 'bramble-thicket'
+  | 'bush-canopy'
+  | 'fern-hollow'
+  | 'rock-cleft'
+  | 'boulder-den'
+  | 'root-hollow'
+  | 'fallen-tree'
+  | 'tree-stump'
+  | 'reed-weave'
+  | 'gorse-den'
+  | 'burrow'
+  | 'open-scrape'
+  | 'sandstone-cave'
+
+/** How a 'lookout-rock' object is drawn. Unset means a plain boulder. */
+export type RockVariant = 'rubbish-heap'
+
+export type MarkerVariant = 'default' | 'bramble-wall' | 'fence-line' | 'twoleg-barn'
 
 export type WorldObjectPhysicalBehavior = 'decoration' | 'blocking' | 'walkable' | 'water'
 
@@ -103,7 +125,7 @@ export type InjuryType = 'sore-paw' | 'claw-nick' | 'sprain' | null
 
 export type InjuryRecordType = NonNullable<InjuryType> | 'healed-scar' | 'missing-limb' | 'missing-tail' | 'limp'
 
-export type DeathCause = 'drowned' | 'illness' | 'injury' | 'starvation' | 'dehydration'
+export type DeathCause = 'drowned' | 'illness' | 'injury' | 'starvation' | 'dehydration' | 'old-age'
 
 export type AfterlifeDestination = 'starclan'
 
@@ -132,6 +154,7 @@ export type WorldEventKind =
   | 'badger-raid'
   | 'dog-raid'
   | 'fox-raid'
+  | 'rat-attack'
   | 'outsider-visit'
   | 'kittypet-join'
   | 'whitecough-outbreak'
@@ -415,6 +438,8 @@ export interface WorldObject {
   physics?: WorldObjectPhysics
   treeVariant?: TreeVariant
   markerVariant?: MarkerVariant
+  denStyle?: DenStyle
+  rockVariant?: RockVariant
   herbType?: HerbKind
   herbRegrowthMs?: number
   nestDegradation?: number

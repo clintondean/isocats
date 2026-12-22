@@ -30,7 +30,7 @@ export const deriveInitialHuntingSkill = (profile: CatCanonProfile): number => {
   const roleBonus =
     profile.role === 'leader'
       ? 12
-      : profile.role === 'warrior'
+      : profile.role === 'warrior' || profile.role === 'queen'
         ? 8
         : profile.role === 'medicine-cat'
           ? -10

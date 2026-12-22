@@ -1,5 +1,5 @@
 import type { Vector3Like } from '../types'
-import type { TerrainStripLandformDescriptor } from './clanWorld'
+import type { TerrainPoolWaterFeatureDescriptor, TerrainStripLandformDescriptor } from './clanWorld'
 import { LAND_SURFACE_Y, RIVERCLAN_WATER_SPAN_MULTIPLIER, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from './layoutConstants'
 
 const BASE_ISLAND_AREA_MULTIPLIER = 8
@@ -15,7 +15,10 @@ export const ISLAND_BOTTOM_RADIUS = BASE_ISLAND_BOTTOM_RADIUS * ISLAND_RADIUS_SC
 export const ISLAND_TOP_INSET = BASE_ISLAND_TOP_INSET * ISLAND_RADIUS_SCALE
 export const ISLAND_TOP_CAP_OFFSET = BASE_ISLAND_TOP_CAP_OFFSET * ISLAND_RADIUS_SCALE
 
-const WATER_EDGE_ACCESS_BLEND = 0.9
+// Where on the shore slope a cat stands to drink or fish (0 = meadow edge, 1 = riverbed). This is kept
+// just above WATER_ENTRY_HEIGHT so a cat at the waterline has its paws at the water without counting as
+// swimming; otherwise every drink would cost swim fatigue and an exhausted cat could drown mid-lap.
+const WATER_EDGE_ACCESS_BLEND = 0.74
 const WATER_ENTRY_HEIGHT = SHALLOW_WATER_Y + 0.22
 const FISH_WATER_BAND_BLEND = 0.96
 const FISH_WATER_HEIGHT = SHALLOW_WATER_Y + 0.04
@@ -58,6 +61,45 @@ const STEPPING_STONE_LAYOUT = [
   { id: 'north-footbridge-7', x: 0.4, z: -98.4, radiusX: 2.9, radiusZ: 3.3 },
   { id: 'north-footbridge-8', x: 0.06, z: -103.2, radiusX: 2.78, radiusZ: 3.16 },
 ] as const
+
+/**
+ * Still pools that sit on dry ground (island meadow or north bank) rather than on the river shoreline.
+ * This is the single source of truth for them: the layout turns each entry into a drinkable `water`
+ * object, the renderer draws each one as a pool feature, and water-edge projection sends cats to the
+ * pool rim instead of marching them off to the river shore.
+ */
+export interface RiverClanInlandPoolDescriptor {
+  readonly id: string
+  readonly x: number
+  readonly z: number
+  /** Authored object radius; the visible water is roughly half of this. */
+  readonly radius: number
+}
+
+const inlandPool = (id: string, x: number, z: number, radius: number): RiverClanInlandPoolDescriptor => ({
+  id,
+  x: x * WORLD_LAYOUT_SCALE,
+  z: z * WORLD_LAYOUT_SCALE,
+  radius: radius * WORLD_LAYOUT_SCALE,
+})
+
+export const RIVERCLAN_INLAND_POOLS: readonly RiverClanInlandPoolDescriptor[] = [
+  inlandPool('camp-reed-pool', 15.8, -4.2, 3.1),
+  inlandPool('north-island-west-pool', -18.6, -27.8, 2.5),
+  inlandPool('north-island-east-pool', 18.8, -29.4, 2.35),
+  inlandPool('south-sedge-pool', -8.4, 31.6, 2.7),
+  inlandPool('west-alder-pool', -34.2, 6.8, 2.7),
+  inlandPool('north-marsh-pond', -34, -148, 3.1),
+  inlandPool('east-silt-pond', 46, -146, 3.1),
+]
+
+const INLAND_POOL_WATER_RADIUS_SCALE = 0.62
+const INLAND_POOL_BANK_RADIUS_SCALE = 0.82
+const INLAND_POOL_DRINK_RADIUS_SCALE = 0.8
+// The island meadow is drawn as a flat cap whose top sits a little above LAND_SURFACE_Y, so pool
+// water has to ride just over it to stay visible. The far bank is drawn straight from surface height.
+const INLAND_POOL_ISLAND_WATER_LIFT = 0.125
+const INLAND_POOL_BANK_WATER_LIFT = 0.04
 
 export interface TerrainFootprintDescriptor {
   id: string
@@ -220,6 +262,8 @@ const getRiverClanLandBridgeNorthEdgeZ = (x: number): number => getRiverClanNort
 
 export const RIVERCLAN_LAND_BRIDGE_LANDFORM: TerrainStripLandformDescriptor = {
   id: 'riverclan-land-bridge',
+  // Wet shingle just under the current, so the crossing reads as stones in the river, not a grassy causeway.
+  surfaceColor: 0x6d7a80,
   minX: RIVERCLAN_LAND_BRIDGE_MIN_X,
   maxX: RIVERCLAN_LAND_BRIDGE_MAX_X,
   getSouthEdgeZ: getRiverClanLandBridgeSouthEdgeZ,
@@ -379,9 +423,34 @@ const toSteppingStoneWaypoint = (stone: TerrainFootprintDescriptor): Vector3Like
   z: stone.z,
 })
 
+const SHORE_WADING_MARGIN = 2.4 * WORLD_LAYOUT_SCALE
+
+/**
+ * Region used for route planning. Cats drink and fish while standing in the shallows, which the plain
+ * surface test reports as open water; for crossing purposes those cats are still "on" the island or
+ * the north bank and should take the stepping stones rather than strike out across the main channel.
+ */
+const getRiverClanTraversalRegion = (x: number, z: number): RiverClanSurfaceRegion => {
+  const region = getRiverClanSurfaceRegion(x, z)
+  if (region !== 'water') {
+    return region
+  }
+
+  const radial = Math.hypot(x, z)
+  if (radial <= islandEdgeRadius(Math.atan2(z, x), ISLAND_BOTTOM_RADIUS) + SHORE_WADING_MARGIN) {
+    return 'island'
+  }
+
+  if (Math.abs(x) <= NORTH_BANK_HALF_WIDTH && z <= getRiverClanNorthBankSouthEdgeZ(x) + SHORE_WADING_MARGIN) {
+    return 'north-bank'
+  }
+
+  return 'water'
+}
+
 export function getRiverClanTraversalWaypoint(from: Vector3Like, to: Vector3Like): Vector3Like | null {
-  const fromRegion = getRiverClanSurfaceRegion(from.x, from.z)
-  const toRegion = getRiverClanSurfaceRegion(to.x, to.z)
+  const fromRegion = getRiverClanTraversalRegion(from.x, from.z)
+  const toRegion = getRiverClanTraversalRegion(to.x, to.z)
 
   if (fromRegion === 'water' || toRegion === 'water') {
     return null
@@ -544,7 +613,59 @@ export function projectPointToIslandWaterEdge(x: number, z: number): Vector3Like
   return projectPointToIslandBand(angle, WATER_EDGE_ACCESS_BLEND)
 }
 
+const findRiverClanInlandPool = (x: number, z: number): RiverClanInlandPoolDescriptor | null => {
+  for (const pool of RIVERCLAN_INLAND_POOLS) {
+    if (Math.hypot(x - pool.x, z - pool.z) <= pool.radius) {
+      return pool
+    }
+  }
+
+  return null
+}
+
+/** Where a cat stands to drink from an inland pool: on the rim, on the side facing the heart of camp. */
+const projectPointToInlandPoolRim = (pool: RiverClanInlandPoolDescriptor): Vector3Like => {
+  const distanceToCamp = Math.hypot(pool.x, pool.z)
+  const towardCampX = distanceToCamp > 0.0001 ? -pool.x / distanceToCamp : 0
+  const towardCampZ = distanceToCamp > 0.0001 ? -pool.z / distanceToCamp : 1
+  const rimX = pool.x + towardCampX * pool.radius * INLAND_POOL_DRINK_RADIUS_SCALE
+  const rimZ = pool.z + towardCampZ * pool.radius * INLAND_POOL_DRINK_RADIUS_SCALE
+
+  return { x: rimX, y: getRiverClanSurfaceHeight(rimX, rimZ), z: rimZ }
+}
+
+const sampleInlandPoolWaterY = (pool: RiverClanInlandPoolDescriptor): number => {
+  const waterRadius = pool.radius * INLAND_POOL_WATER_RADIUS_SCALE
+  let highest = getRiverClanSurfaceHeight(pool.x, pool.z)
+  for (let index = 0; index < 16; index += 1) {
+    const angle = (index / 16) * TAU
+    highest = Math.max(highest, getRiverClanSurfaceHeight(pool.x + Math.cos(angle) * waterRadius, pool.z + Math.sin(angle) * waterRadius))
+  }
+
+  const onIsland = Math.hypot(pool.x, pool.z) < ISLAND_TOP_RADIUS
+  return highest + (onIsland ? INLAND_POOL_ISLAND_WATER_LIFT : INLAND_POOL_BANK_WATER_LIFT)
+}
+
+export const RIVERCLAN_INLAND_POOL_WATER_FEATURES: readonly TerrainPoolWaterFeatureDescriptor[] = RIVERCLAN_INLAND_POOLS.map((pool, index) => {
+  const stretch = 1 + (seededNoise(index * 5.3 + 1.1) - 0.5) * 0.24
+  return {
+    id: pool.id,
+    kind: 'pool',
+    center: { x: pool.x, z: pool.z },
+    radiusX: pool.radius * INLAND_POOL_WATER_RADIUS_SCALE * stretch,
+    radiusZ: (pool.radius * INLAND_POOL_WATER_RADIUS_SCALE) / stretch,
+    bankRadiusX: pool.radius * INLAND_POOL_BANK_RADIUS_SCALE * stretch,
+    bankRadiusZ: (pool.radius * INLAND_POOL_BANK_RADIUS_SCALE) / stretch,
+    waterY: sampleInlandPoolWaterY(pool),
+  }
+})
+
 export function projectPointToRiverClanWaterEdge(x: number, z: number): Vector3Like {
+  const inlandPool = findRiverClanInlandPool(x, z)
+  if (inlandPool) {
+    return projectPointToInlandPoolRim(inlandPool)
+  }
+
   const islandCandidate = projectPointToIslandWaterEdge(x, z)
   const bankCandidate = projectPointToNorthBankEdge(x, z, NORTH_BANK_SHORE_INSET)
 

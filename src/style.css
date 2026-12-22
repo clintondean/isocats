@@ -59,8 +59,10 @@ textarea {
 }
 
 .world-map-shell {
-  width: min(1400px, 100%);
-  min-height: calc(100vh - 48px);
+  width: min(1560px, 100%);
+  height: calc(100vh - 48px);
+  height: calc(100dvh - 48px);
+  min-height: 460px;
   margin: 0 auto;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -90,7 +92,10 @@ textarea {
 
 .world-map-layout {
   min-height: 0;
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: 18px;
+  align-items: stretch;
 }
 
 .world-map-stage,
@@ -102,7 +107,7 @@ textarea {
 
 .world-map-stage {
   position: relative;
-  min-height: min(78vh, 860px);
+  min-height: 0;
   overflow: hidden;
   border-radius: 38px;
   background:
@@ -127,10 +132,115 @@ textarea {
   display: block;
 }
 
+.world-map-label-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.map-territory-label,
+.map-landmark-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+.map-territory-label {
+  --territory-accent: var(--accent);
+  pointer-events: auto;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 7px 14px 8px;
+  border: 1px solid color-mix(in srgb, var(--territory-accent) 46%, transparent);
+  border-radius: 16px;
+  background: rgba(10, 16, 14, 0.78);
+  color: #f3f7f2;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(4, 9, 7, 0.4);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.map-territory-label strong {
+  font-family: 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  font-size: 1.08rem;
+  letter-spacing: 0.02em;
+  color: var(--territory-accent);
+}
+
+.map-territory-label span {
+  max-width: 168px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  color: rgba(233, 240, 234, 0.82);
+}
+
+.map-territory-label em {
+  display: none;
+  margin-top: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--territory-accent) 82%, white);
+  color: #10180f;
+  font-size: 0.62rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.map-territory-label.is-active-camp em {
+  display: inline-block;
+}
+
+.map-territory-label.is-hovered,
+.map-territory-label:hover,
+.map-territory-label:focus-visible {
+  background: rgba(22, 34, 29, 0.94);
+  border-color: var(--territory-accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--territory-accent) 34%, transparent),
+    0 12px 28px rgba(4, 9, 7, 0.5);
+  outline: none;
+}
+
+.map-landmark-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(246, 240, 214, 0.9);
+  text-shadow:
+    0 1px 2px rgba(6, 12, 9, 0.9),
+    0 0 8px rgba(6, 12, 9, 0.7);
+}
+
+.world-map-label-layer.is-compact .map-territory-label {
+  padding: 4px 9px 5px;
+  border-radius: 12px;
+}
+
+.world-map-label-layer.is-compact .map-territory-label strong {
+  font-size: 0.86rem;
+}
+
+.world-map-label-layer.is-compact .map-territory-label span,
+.world-map-label-layer.is-compact .map-landmark-label {
+  display: none;
+}
+
 .world-map-overlay {
   position: absolute;
   inset: 18px;
-  z-index: 1;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -168,228 +278,40 @@ textarea {
 }
 
 .world-map-info-stack {
-  width: min(420px, 100%);
-  display: grid;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
-.world-map-landmass,
-.world-map-river,
-.world-map-tributary,
-.world-map-lake,
-.map-compass,
-.map-landmark {
-  position: absolute;
-}
-
-.world-map-landmass {
-  inset: 6% 5% 8%;
-  border-radius: 40% 33% 45% 28% / 28% 40% 34% 42%;
-  background:
-    radial-gradient(circle at 30% 32%, rgba(149, 170, 102, 0.26), transparent 18%),
-    radial-gradient(circle at 72% 62%, rgba(126, 149, 90, 0.22), transparent 16%),
-    linear-gradient(180deg, rgba(133, 151, 98, 0.82), rgba(79, 100, 62, 0.92));
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 244, 212, 0.08),
-    inset 0 0 90px rgba(25, 41, 21, 0.22);
-}
-
-.world-map-river {
-  top: 7%;
-  bottom: 12%;
-  left: 56%;
-  width: 10%;
-  border-radius: 999px;
-  transform: rotate(15deg);
-  background: linear-gradient(180deg, rgba(180, 232, 240, 0.92), rgba(66, 122, 138, 0.96));
-  box-shadow:
-    0 0 0 8px rgba(157, 211, 220, 0.14),
-    0 0 40px rgba(41, 97, 111, 0.25);
-}
-
-.world-map-tributary {
-  top: 22%;
-  left: 43%;
-  width: 19%;
-  height: 7%;
-  border-radius: 999px;
-  transform: rotate(-24deg);
-  background: linear-gradient(90deg, rgba(173, 225, 234, 0.78), rgba(78, 131, 145, 0.95));
-  box-shadow: 0 0 0 6px rgba(157, 211, 220, 0.09);
-}
-
-.world-map-lake {
-  bottom: 21%;
-  left: 48%;
-  width: 15%;
-  height: 11%;
-  border-radius: 52% 48% 56% 44%;
-  background: radial-gradient(circle at 30% 30%, rgba(199, 237, 245, 0.92), rgba(69, 119, 133, 0.98));
-  box-shadow: 0 0 0 8px rgba(157, 211, 220, 0.1);
-}
-
-.map-compass {
-  top: 28px;
-  left: 26px;
-  width: 74px;
-  height: 74px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 238, 192, 0.24);
-  background: rgba(18, 25, 22, 0.42);
-}
-
-.map-compass::before,
-.map-compass::after {
-  content: '';
-  position: absolute;
-  background: rgba(255, 235, 185, 0.45);
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.map-compass::before {
-  width: 2px;
-  height: 54px;
-}
-
-.map-compass::after {
-  width: 54px;
-  height: 2px;
-}
-
-.map-compass span {
-  position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: var(--accent);
-  font-size: 0.78rem;
-  letter-spacing: 0.18em;
-}
-
-.map-landmark {
-  color: rgba(17, 23, 17, 0.78);
-  font-size: 0.84rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  text-shadow: 0 1px 0 rgba(246, 231, 197, 0.28);
-}
-
-.map-landmark-fourtrees {
-  top: 47%;
-  left: 36%;
-}
-
-.map-landmark-sunningrocks {
-  top: 62%;
-  left: 50%;
-}
-
-.map-landmark-highstones {
-  bottom: 18%;
-  left: 12%;
-}
-
-.territory-node,
-.territory-listing,
-.world-map-button,
-.clan-view-chip {
-  border: 1px solid var(--panel-border);
-  border-radius: 22px;
-  background: rgba(15, 24, 20, 0.72);
-  color: #f2f6f2;
-  box-shadow: 0 18px 36px rgba(6, 12, 10, 0.26);
-}
-
-.territory-node,
-.territory-listing {
-  text-align: left;
-}
-
-.territory-node {
-  position: absolute;
-  width: clamp(150px, 18vw, 220px);
-  padding: 14px 16px;
-  backdrop-filter: blur(8px);
-}
-
-.territory-node strong,
-.territory-listing strong {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 1rem;
-}
-
-.territory-node span,
-.territory-listing span,
-.territory-node small,
-.territory-listing small {
-  display: block;
-}
-
-.territory-node span,
-.territory-listing span {
-  color: rgba(244, 248, 245, 0.8);
-}
-
-.territory-node small,
-.territory-listing small {
-  margin-top: 8px;
-  font-size: 0.78rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
-.territory-node:hover,
-.territory-listing:hover,
-.world-map-button:hover {
-  transform: translateY(-2px);
-  background: rgba(29, 43, 36, 0.82);
-  border-color: rgba(240, 230, 189, 0.36);
-}
-
-.territory-node.is-implemented,
-.territory-listing.is-implemented {
-  border-color: rgba(158, 215, 198, 0.42);
-  background: linear-gradient(180deg, rgba(24, 43, 40, 0.84), rgba(17, 32, 29, 0.82));
-}
-
-.territory-node:nth-of-type(6),
-.territory-listing:nth-of-type(6) {
-  border-color: rgba(158, 215, 198, 0.42);
-}
-
-.territory-node[data-clan-select="thunder"] {
-  top: 20%;
-  left: 16%;
-  background: linear-gradient(180deg, rgba(84, 113, 66, 0.82), rgba(49, 67, 41, 0.88));
-}
-
-.territory-node[data-clan-select="river"] {
-  right: 10%;
-  bottom: 18%;
-  background: linear-gradient(180deg, rgba(52, 113, 126, 0.86), rgba(26, 64, 76, 0.9));
-  border-color: rgba(175, 232, 240, 0.48);
-}
-
-.territory-node[data-clan-select="shadow"] {
-  top: 13%;
-  right: 13%;
-  background: linear-gradient(180deg, rgba(84, 93, 74, 0.84), rgba(44, 49, 39, 0.9));
-}
-
-.territory-node[data-clan-select="wind"] {
-  left: 11%;
-  bottom: 14%;
-  background: linear-gradient(180deg, rgba(134, 146, 86, 0.82), rgba(82, 88, 46, 0.88));
-}
-
-.world-map-sidebar {
+.map-launch-note {
   display: grid;
-  gap: 16px;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid rgba(213, 140, 123, 0.44);
+  border-radius: 16px;
+  background: rgba(72, 34, 26, 0.3);
+}
+
+.map-launch-note p {
+  margin: 0;
+  color: #f1c9bd;
+  font-size: 0.92rem;
+}
+
+.launch-choice-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}
+
+.launch-choice-button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 
 .map-card {
@@ -483,56 +405,8 @@ textarea {
   border-color: var(--map-accent);
 }
 
-.territory-list-grid {
-  display: grid;
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.territory-listing {
-  width: 100%;
-  padding: 14px 16px;
-}
-
 .clan-screen {
   position: relative;
-}
-
-.clan-view-overlay {
-  position: fixed;
-  top: 18px;
-  left: 18px;
-  z-index: 7;
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  pointer-events: none;
-}
-
-.clan-view-overlay > * {
-  pointer-events: auto;
-}
-
-.world-map-button,
-.clan-view-chip {
-  padding: 12px 16px;
-  backdrop-filter: blur(10px);
-}
-
-.world-map-button {
-  cursor: pointer;
-}
-
-.world-map-button:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
-.clan-view-chip {
-  color: var(--accent);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  font-size: 0.8rem;
 }
 
 .clan-loading {
@@ -568,24 +442,30 @@ textarea {
 .game-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 380px;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
 }
 
 .viewport-panel {
   position: relative;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   overflow: hidden;
 }
 
-.viewport-canvas,
+/* The canvas host fills the panel absolutely so the canvas can never prop the panel open:
+   shrinking the window must shrink the camp view (and keep the portrait strip on screen). */
+.viewport-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
 .game-canvas {
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.viewport-canvas {
-  min-height: 100vh;
 }
 
 .viewport-hud {
@@ -658,9 +538,14 @@ textarea {
   align-items: start;
 }
 
+.status-card-title {
+  grid-column: 1;
+  padding-bottom: 4px;
+}
+
 .status-card-compass {
   grid-column: 2;
-  grid-row: 1 / span 6;
+  grid-row: 1 / span 8;
   display: grid;
   justify-items: center;
   align-content: start;
@@ -869,7 +754,7 @@ textarea {
 
 .camp-overview-role-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   gap: 8px;
 }
 
@@ -896,7 +781,9 @@ textarea {
 .camp-overview-role-card strong,
 .camp-overview-metric strong,
 .inspection-highlight strong {
-  overflow-wrap: anywhere;
+  /* Break only when a single word cannot fit; `anywhere` split names like "Crooked|star". */
+  overflow-wrap: break-word;
+  min-width: 0;
 }
 
 .camp-overview-role-card small {
@@ -1029,8 +916,11 @@ textarea {
   padding: 24px;
 }
 
-.pause-menu-overlay.hidden {
-  display: none;
+.pause-menu-overlay/* `hidden` must always win: several panels set their own `display`, which silently defeats the
+   bare attribute (the pause menu used to show every tab panel at once). */
+.hidden,
+[hidden] {
+  display: none !important;
 }
 
 .pause-menu-backdrop {
@@ -1240,10 +1130,14 @@ textarea {
 
 .portrait-strip {
   pointer-events: auto;
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  max-width: min(calc(100vw - 460px), 760px);
+  /* One row normally; the HUD raises --portrait-columns to half the clan to wrap big rosters. */
+  display: grid;
+  grid-template-columns: repeat(var(--portrait-columns, 12), max-content);
+  justify-items: center;
+  align-items: end;
+  gap: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--panel-border);
   border-radius: 24px;
@@ -1255,7 +1149,13 @@ textarea {
   scrollbar-width: thin;
 }
 
+.portrait-strip:empty {
+  display: none;
+}
+
 .cat-portrait {
+  /* Shrinks every portrait together when the clan outgrows the strip (set from the HUD). */
+  zoom: var(--portrait-zoom, 1);
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -1619,6 +1519,13 @@ textarea {
   display: grid;
   gap: 12px;
   margin-top: 14px;
+}
+
+.audio-mix-note {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted, #a9b8ad);
 }
 
 .audio-control-row {
@@ -2340,7 +2247,11 @@ textarea {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: 28px;
+  /* Sits above the portrait strip instead of covering the cats' names. */
+  bottom: 136px;
+  max-width: min(92%, 560px);
+  text-align: center;
+  pointer-events: none;
   transform: translateX(-50%);
   padding: 12px 16px;
   border-radius: 999px;
@@ -2358,8 +2269,29 @@ textarea {
   display: grid;
   gap: 10px;
   width: min(92vw, 520px);
-  z-index: 6;
+  z-index: 9;
   pointer-events: none;
+}
+
+/* While a decision card is open only one compact alert is shown, in the band above the card. */
+.event-alert-stack.is-compact {
+  top: 12px;
+}
+
+.event-alert-stack.is-compact .event-alert {
+  padding: 8px 14px;
+}
+
+.event-alert-stack.is-compact .event-alert .eyebrow,
+.event-alert-stack.is-compact .event-alert p {
+  display: none;
+}
+
+.event-alert-stack.is-compact .event-alert strong {
+  margin-top: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .event-alert {
@@ -2406,22 +2338,38 @@ textarea {
 
 .newcomer-decision-layer {
   position: absolute;
-  top: 122px;
+  top: 64px;
+  bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(92vw, 480px);
+  width: min(92%, 480px);
+  display: flex;
+  flex-direction: column;
   z-index: 7;
   pointer-events: none;
 }
 
+/* The card scrolls inside the viewport instead of pushing Accept/Deny off a short window. */
+.newcomer-decision-layer > .newcomer-decision-card {
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 .birth-naming-layer {
   position: absolute;
-  top: 112px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(94vw, 560px);
+  width: min(94%, 560px);
+  max-height: calc(100% - 78px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   display: grid;
   gap: 12px;
+  align-content: start;
   z-index: 8;
   pointer-events: none;
 }
@@ -2666,8 +2614,7 @@ textarea {
 
 @media (max-width: 760px) {
   .birth-naming-layer {
-    top: 118px;
-    width: min(95vw, 560px);
+    width: min(95%, 560px);
   }
 
   .birth-naming-row {
@@ -2679,8 +2626,7 @@ textarea {
   }
 
   .newcomer-decision-layer {
-    top: 118px;
-    width: min(95vw, 480px);
+    width: min(95%, 480px);
   }
 
   .newcomer-decision-actions,
@@ -2694,10 +2640,6 @@ textarea {
 
   .birth-naming-action {
     width: 100%;
-  }
-
-  .newcomer-decision-layer {
-    top: 132px;
   }
 
   .newcomer-decision-actions {
@@ -2719,45 +2661,31 @@ textarea {
   }
 
   .world-map-shell {
-    min-height: calc(100vh - 32px);
+    height: calc(100vh - 32px);
+    height: calc(100dvh - 32px);
   }
 
   .world-map-header {
     align-items: start;
   }
 
-  .world-map-stage {
-    min-height: 64vh;
-  }
-
   .world-map-overlay {
     inset: 14px;
   }
 
+  /* Small laptops (e.g. 1024x640) keep the camp and the cat panel side by side with a
+     narrower panel; only phone-width windows stack them (see the 760px block below). */
   .game-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(62vh, 70vh) auto;
-  }
-
-  .viewport-panel {
-    min-height: 62vh;
-  }
-
-  .side-panel {
-    min-height: auto;
-    height: auto;
-    max-height: none;
-    overflow: visible;
-  }
-
-  .panel-scroll {
-    flex: none;
-    min-height: auto;
-    overflow: visible;
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 31vw, 380px);
   }
 
   .viewport-hud {
     inset-inline: 14px;
+  }
+
+  /* The top row keeps the status card left and the Menu buttons right; only the bottom row
+     stacks, otherwise the buttons drop underneath the status card and collide with the strip. */
+  .hud-bottom {
     flex-direction: column;
     align-items: flex-start;
   }
@@ -2790,16 +2718,7 @@ textarea {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .portrait-strip {
-    max-width: min(100%, 100vw - 28px);
-  }
 
-  .clan-view-overlay {
-    top: 14px;
-    left: 14px;
-    right: 14px;
-    flex-wrap: wrap;
-  }
 }
 
 @media (max-width: 520px) {
@@ -2821,10 +2740,6 @@ textarea {
     font-size: clamp(2rem, 12vw, 3rem);
   }
 
-  .world-map-stage {
-    min-height: 70vh;
-  }
-
   .world-map-header p {
     max-width: none;
   }
@@ -2836,12 +2751,59 @@ textarea {
     inset: 12px;
   }
 
-  .world-map-info-stack {
-    width: 100%;
+}
+
+@media (max-width: 860px) {
+  .world-map-screen {
+    height: 100vh;
+    height: 100dvh;
   }
 
-  .clan-view-overlay {
+  .world-map-shell {
+    height: auto;
+    min-height: 0;
+  }
+
+  .world-map-header {
     flex-direction: column;
     align-items: start;
+  }
+
+  .world-map-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .world-map-stage {
+    height: 58vh;
+    min-height: 300px;
+  }
+
+  .world-map-info-stack {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 760px) {
+  .game-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: 68vh auto;
+    height: auto;
+  }
+
+  .viewport-panel {
+    height: 68vh;
+  }
+
+  .side-panel {
+    min-height: auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .panel-scroll {
+    flex: none;
+    min-height: auto;
+    overflow: visible;
   }
 }

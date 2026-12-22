@@ -263,6 +263,8 @@ export interface ClanTextProvider {
 export interface ClanNamingProvider {
   generatedNarrativeData: Record<GeneratedOrigin, GeneratedNarrativeData>
   warriorNames: WarriorNameProfile
+  /** Book apprentices' warrior names, keyed by their apprentice name. */
+  canonWarriorNames?: Readonly<Record<string, string>>
   createGeneratedEventCanonNote: (origin: GeneratedOrigin) => CanonNote
   generatedBirthCanonNote: CanonNote
 }

@@ -9,8 +9,10 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   Group,
+  HemisphereLight,
   MathUtils,
   Mesh,
+  type Material,
   MeshStandardMaterial,
   OrthographicCamera,
   Object3D,
@@ -25,16 +27,20 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  Texture,
 } from 'three'
 import type { ClanId } from '../data/clans'
 import type { ClanContentProvider } from '../data/clanContent/contract'
 import { getClanContentProvider } from '../data/clanContent/registry'
 import { HERB_DISPLAY_ORDER, HERB_METADATA } from '../data/herbs'
+import { createClanAmbience } from '../render/ambience'
 import { ClanAudioManager } from '../render/sound'
+import { createAmbientEmitters } from '../render/soundLibrary'
 import { getCatStatusIndicators, getHerbPatchGrowthProgress, getNestDegradation, getNestEffectiveness, listTargetInteractionSummaries, previewActionSequence } from '../sim/actions'
 import type { CatStatusIndicatorKind, TargetInteractionSummary } from '../sim/actions'
 import { describeRelationship, deriveMood, relationshipSortValue } from '../sim/relationships'
 import { Simulation } from '../sim/simulation'
+import { resolveAlertSting } from '../render/audioMix'
 import type {
   ActionInstance,
   ActionOption,
@@ -44,10 +50,12 @@ import type {
   CareQueueEntrySummary,
   CatAppendage,
   CatBodyZone,
+  CatRole,
   CatState,
   ClanAuthoritySummary,
   ClanConditionSummary,
   CoatMarkingDescriptor,
+  DenStyle,
   DistinctiveFeature,
   FallenMarker,
   HerbInventorySummaryEntry,
@@ -61,6 +69,7 @@ import type {
   NotificationHistoryEntry,
   PanelTab,
   PredatorRaidFormation,
+  PreyKind,
   PreyState,
   SeasonalRiskSummary,
   SimulationSnapshot,
@@ -81,12 +90,18 @@ import type {
 import { getClanWorldProvider } from '../world/clanWorldRegistry'
 import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from '../world/layoutConstants'
 import { getObjectPlacementY } from '../world/spatial'
+import { CliffWalls } from './cliffs'
+import { createDenGeometry, createNestRingGeometry, DenShelter } from './dens'
+import { createDerelictBarnGeometry } from './barn'
+import { createRubbishHeapGeometry } from './rubbish'
+import { bakeStaticGroup, blendColors } from './meshKit'
+import { poseRat, RatKit, RatPackVisual, type RatParts } from './rats'
 
 type DragMode = 'rotate' | 'pan' | null
 type SimulationSpeedKey = '1' | '2' | '3'
 type NotificationHistoryKindFilter = MajorEventKind | 'all'
 type NotificationHistoryToneFilter = MajorEventTone | 'all'
-type PredatorRaidKind = Extract<WorldEventKind, 'fox-raid' | 'badger-raid' | 'dog-raid'>
+type PredatorRaidKind = Extract<WorldEventKind, 'fox-raid' | 'badger-raid' | 'dog-raid' | 'rat-attack'>
 type AnimatedCatStatusIndicatorKind = Exclude<CatStatusIndicatorKind, 'illness'>
 type TestModeLifecycleAction = 'advance-moon' | 'advance-six-moons' | 'force-birth'
 type TestModePreyAction = 'startle-bird' | 'startle-rabbit'
@@ -127,7 +142,22 @@ interface InspectionHighlight {
   tone?: SurfaceTone
 }
 
-const isPredatorRaidKind = (kind: WorldEventKind): kind is PredatorRaidKind => kind === 'fox-raid' || kind === 'badger-raid' || kind === 'dog-raid'
+const isPredatorRaidKind = (kind: WorldEventKind): kind is PredatorRaidKind =>
+  kind === 'fox-raid' || kind === 'badger-raid' || kind === 'dog-raid' || kind === 'rat-attack'
+
+/** Clan rank order, used wherever cats are listed. */
+const ROLE_RANK: Record<CatRole, number> = {
+  leader: 0,
+  deputy: 1,
+  'medicine-cat': 2,
+  warrior: 3,
+  queen: 4,
+  apprentice: 5,
+  kit: 6,
+  elder: 7,
+}
+
+const sortCatsByRank = (cats: readonly CatState[]): CatState[] => [...cats].sort((left, right) => ROLE_RANK[left.role] - ROLE_RANK[right.role])
 
 const SIMULATION_SPEED_BY_KEY: Record<SimulationSpeedKey, SimulationSpeedMultiplier> = {
   '1': 1,
@@ -143,6 +173,76 @@ const SIMULATION_SPEED_LABELS: Record<SimulationSpeedMultiplier, string> = {
 
 const PAUSED_SPEED_LABEL = '||'
 const COMPASS_CARDINAL_LABELS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const
+
+/**
+ * Updates `target`'s children to match `markup` while keeping every node that did not change.
+ *
+ * Panels are re-rendered from simulation state several times a second. Replacing `innerHTML`
+ * each time destroys the button under the cursor (hover flicker, lost focus, clicks that never
+ * fire because mousedown and mouseup land on different elements). Morphing in place keeps the
+ * same elements alive and only touches the text and attributes that actually differ.
+ */
+function morphMarkup(target: Element, markup: string): void {
+  const template = document.createElement('template')
+  template.innerHTML = markup
+  morphChildNodes(target, template.content)
+}
+
+function morphChildNodes(current: Node, next: Node): void {
+  let currentChild = current.firstChild
+  let nextChild = next.firstChild
+
+  while (nextChild) {
+    const followingNext: ChildNode | null = nextChild.nextSibling
+
+    if (!currentChild) {
+      current.appendChild(nextChild)
+    } else if (
+      currentChild.nodeType === nextChild.nodeType &&
+      (currentChild.nodeType !== Node.ELEMENT_NODE || (currentChild as Element).tagName === (nextChild as Element).tagName)
+    ) {
+      if (currentChild.nodeType === Node.ELEMENT_NODE) {
+        const currentElement = currentChild as Element
+        const nextElement = nextChild as Element
+        for (const attribute of Array.from(currentElement.attributes)) {
+          if (!nextElement.hasAttribute(attribute.name)) {
+            currentElement.removeAttribute(attribute.name)
+          }
+        }
+        for (const attribute of Array.from(nextElement.attributes)) {
+          if (currentElement.getAttribute(attribute.name) !== attribute.value) {
+            currentElement.setAttribute(attribute.name, attribute.value)
+          }
+        }
+        morphChildNodes(currentElement, nextElement)
+      } else if (currentChild.nodeValue !== nextChild.nodeValue) {
+        currentChild.nodeValue = nextChild.nodeValue
+      }
+      currentChild = currentChild.nextSibling
+    } else {
+      const followingCurrent: ChildNode | null = currentChild.nextSibling
+      current.replaceChild(nextChild, currentChild)
+      currentChild = followingCurrent
+    }
+
+    nextChild = followingNext
+  }
+
+  while (currentChild) {
+    const followingCurrent: ChildNode | null = currentChild.nextSibling
+    current.removeChild(currentChild)
+    currentChild = followingCurrent
+  }
+}
+
+function isVisibleInScene(object: Object3D): boolean {
+  for (let node: Object3D | null = object; node; node = node.parent) {
+    if (!node.visible) {
+      return false
+    }
+  }
+  return true
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -215,6 +315,8 @@ interface CatVisual {
   facing: number
   lastPosition: Vector3
   gaitPhase: number
+  /** Eased shift from where the simulation stands a sleeper (beside the nest) to the bedding itself. */
+  nestShift: Vector3
 }
 
 interface ObjectVisual {
@@ -224,6 +326,9 @@ interface ObjectVisual {
   nestRing?: Mesh
   nestBed?: Mesh
   nestMossClumps?: Mesh[]
+  den?: DenShelter
+  /** How far from the nest a cat still counts as being inside the den. */
+  denReach?: number
 }
 
 interface PreyVisual {
@@ -236,6 +341,7 @@ interface PreyVisual {
   accent: Mesh | null
   splashRings: Mesh[]
   splashSpikes: Mesh[]
+  rat: RatParts | null
   facing: number
   lastPosition: Vector3
   gaitPhase: number
@@ -578,7 +684,12 @@ const SUN_ORBIT_RADIUS = 28
 const DEFAULT_CAMERA_YAW = Math.PI / 4
 const DEFAULT_CAMERA_PITCH = 0.62
 const DEFAULT_CAMERA_FOCUS = { x: 0, y: 0.8, z: 0 }
-const DEFAULT_CAMERA_ZOOM = 0.2
+// Opening view: close enough to read individual cats around camp. The per-world minimum zoom
+// (whole territory in frame) still wins if a world needs a wider floor.
+const DEFAULT_CAMERA_ZOOM = 0.58
+const MIN_CAMERA_PITCH = 0.42
+const MAX_CAMERA_PITCH = 1.02
+const UI_REFRESH_INTERVAL_MS = 160
 const BASE_MIN_CAMERA_ZOOM = 0.1
 const MAX_CAMERA_ZOOM = 2.4
 const ORTHOGRAPHIC_CAMERA_FAR = 140
@@ -590,7 +701,7 @@ const DAWN_SKY_COLOR = new Color(0xf2a06b)
 const DAY_SKY_COLOR = new Color(0x9cc8cf)
 const DUSK_SKY_COLOR = new Color(0x8d6074)
 const THUNDERSTORM_SKY_COLOR = new Color(0x2c4056)
-const NIGHT_AMBIENT_COLOR = new Color(0x2a3f63)
+const NIGHT_AMBIENT_COLOR = new Color(0x6c84b8)
 const DAY_AMBIENT_COLOR = new Color(0xdce7d9)
 const DAWN_LIGHT_COLOR = new Color(0xffc18b)
 const DAYLIGHT_COLOR = new Color(0xfff1cd)
@@ -611,14 +722,33 @@ const CAT_SELECTION_RING_HEIGHT = 0.16
 const CAMP_WEAR_SURFACE_LIFT = 0.12
 const CAMP_WEAR_CLEAR_MARGIN = 0.9
 const SLEEP_ACTIONS = new Set(['sleep-in-nest', 'doze'])
-const NEST_FRESH_RING_COLOR = new Color(0x8c6d4f)
+const NEST_FRESH_RING_COLOR = new Color(0xa58258)
 const NEST_WORN_RING_COLOR = new Color(0x665445)
 const NEST_FRESH_MOSS_COLOR = new Color(0x75855b)
 const NEST_WORN_MOSS_COLOR = new Color(0x584f41)
 const NEST_FRESH_CLUMP_COLOR = new Color(0x6d7a54)
 const NEST_WORN_CLUMP_COLOR = new Color(0x4f483b)
-const HUNTING_ACTIONS = new Set(['hunt-fish', 'pounce-frog', 'pursue-vole', 'practice-pounce', 'fish-from-bank'])
-const ACTIVE_PREY_HUNT_ACTIONS = new Set(['hunt-fish', 'pounce-frog', 'pursue-vole'])
+/** Shared drills that look like a hunt. Real hunts are recognised by category: every clan names its own. */
+const HUNT_PRACTICE_ACTIONS = new Set(['practice-pounce', 'fish-from-bank'])
+const isHuntingAction = (action: ActionInstance | null | undefined): boolean =>
+  Boolean(action) && (HUNT_PRACTICE_ACTIONS.has(action!.actionId) || action!.category === 'prey' || Boolean(action!.huntState))
+
+/** How a hunter shapes its spring for each kind of prey: how high it leaps and how low it creeps. */
+const HUNT_POSES: Record<PreyKind, { readonly leap: number; readonly crouch: number }> = {
+  fish: { leap: 0.8, crouch: 1 },
+  frog: { leap: 1.1, crouch: 1 },
+  'water-vole': { leap: 1, crouch: 1.05 },
+  mouse: { leap: 1.2, crouch: 1.12 },
+  shrew: { leap: 1.15, crouch: 1.12 },
+  lizard: { leap: 0.9, crouch: 1.08 },
+  squirrel: { leap: 1.45, crouch: 1 },
+  bird: { leap: 1.7, crouch: 1.08 },
+  rabbit: { leap: 1.05, crouch: 0.92 },
+  hare: { leap: 1.05, crouch: 0.86 },
+  rat: { leap: 1, crouch: 0.9 },
+}
+const DEFAULT_COIL_DURATION_MS = 420
+const DEFAULT_POUNCE_DURATION_MS = 520
 const FRIENDLY_TAIL_ACTIONS = new Set(['friendly-groom', 'share-tongues', 'rub-flanks', 'comfort', 'check-on-clanmate'])
 const TENSE_TAIL_ACTIONS = new Set(['hiss', 'spar'])
 const CARE_TAIL_ACTIONS = new Set(['diagnose-clanmate', 'treat-clanmate', 'inspect-medicine-den'])
@@ -687,6 +817,52 @@ const CAMP_WEAR_PATCHES: CampWearPatch[] = [
   { x: 9.2, z: 0.6, radius: 2.15, scaleX: 1.55, scaleZ: 0.86, rotation: 0.18, color: 0x877654, height: 0.032 },
   { x: -9.6, z: -1.7, radius: 1.8, scaleX: 1.35, scaleZ: 0.9, rotation: -0.14, color: 0x836f4c, height: 0.03 },
 ]
+
+/**
+ * Wear patches for the camp being built. RiverClan's are hand-authored; every other camp derives
+ * its own from where its nests, fresh-kill pile and meeting rock actually stand.
+ */
+let activeCampWearPatches: CampWearPatch[] = CAMP_WEAR_PATCHES
+let activeCampWearCenter = { x: 0, z: 0 }
+
+function deriveCampWearPatches(objects: readonly WorldObject[]): { patches: CampWearPatch[]; center: { x: number; z: number } } | null {
+  const scale = WORLD_LAYOUT_SCALE
+  const hubs = objects.filter((object) => object.kind === 'nest' || object.kind === 'fresh-kill-pile' || object.kind === 'lookout-rock' || object.kind === 'medicine-den')
+  if (hubs.length === 0) {
+    return null
+  }
+
+  const center = {
+    x: hubs.reduce((sum, object) => sum + object.position.x, 0) / hubs.length,
+    z: hubs.reduce((sum, object) => sum + object.position.z, 0) / hubs.length,
+  }
+  const spread = Math.max(...hubs.map((object) => Math.hypot(object.position.x - center.x, object.position.z - center.z)))
+  const clearingRadius = MathUtils.clamp((spread * 0.62) / scale, 3.2, 8)
+  const patches: CampWearPatch[] = [
+    { x: center.x / scale, z: center.z / scale, radius: clearingRadius, scaleX: 1.18, scaleZ: 1, rotation: 0.22, color: 0x8b8058, height: 0.045 },
+    { x: center.x / scale, z: center.z / scale, radius: clearingRadius * 0.62, scaleX: 1.2, scaleZ: 0.92, rotation: -0.16, color: 0x776746, height: 0.04 },
+  ]
+  for (const [index, object] of hubs.entries()) {
+    if (object.kind === 'lookout-rock') {
+      continue
+    }
+    patches.push({
+      x: object.position.x / scale,
+      z: object.position.z / scale,
+      radius: Math.max(1.1, (object.radius * 1.25) / scale),
+      scaleX: 1.2,
+      scaleZ: 0.95,
+      rotation: scatterNoise(index * 3.7 + 0.4) * Math.PI,
+      color: index % 2 === 0 ? 0x836f4c : 0x7d6e4c,
+      height: 0.03,
+    })
+  }
+  return { patches, center }
+}
+
+const SEASON_LABELS: Record<string, string> = { newleaf: 'Newleaf', greenleaf: 'Greenleaf', leaffall: 'Leaf-fall', leafbare: 'Leaf-bare' }
+
+const ALERT_TONE_RANK: Record<MajorEvent['tone'], number> = { story: 0, warning: 1, critical: 2 }
 
 const CAMP_WEAR_SCRAPE_MARKS = [
   { x: -1.2, z: -1.7, width: 0.18, depth: 0.95, rotation: 0.36 },
@@ -906,6 +1082,7 @@ function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, t
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
+  const colors: number[] = []
   const xSpan = Math.max(landform.maxX - landform.minX, 0.0001)
   let maxZSpan = 0.0001
   for (let probeIndex = 0; probeIndex <= 16; probeIndex += 1) {
@@ -926,6 +1103,11 @@ function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, t
       const z = MathUtils.lerp(southEdgeZ, northEdgeZ, zBlend)
       const y = terrain.getSurfaceHeight(x, z)
       positions.push(x, y, z)
+      // Broad drifts of lush and dry ground, so open country does not read as one flat sheet.
+      const drift = Math.sin(x * 0.21 + Math.sin(z * 0.13) * 1.9) * Math.cos(z * 0.17 - Math.sin(x * 0.09) * 1.6)
+      const mottle = Math.sin(x * 0.83 + z * 0.37) * Math.sin(z * 0.71 - x * 0.29)
+      const shade = 1 + drift * 0.085 + mottle * 0.04
+      colors.push(shade * (1 + drift * 0.05), shade, shade * (1 - drift * 0.07))
     }
   }
 
@@ -946,6 +1128,7 @@ function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, t
   }
 
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   return geometry
@@ -1160,10 +1343,20 @@ function scatterNoise(seed: number): number {
   return value - Math.floor(value)
 }
 
+/** A stable 0..1 value for an id. */
+function hashUnit(id: string): number {
+  let hash = 2166136261
+  for (let index = 0; index < id.length; index += 1) {
+    hash = Math.imul(hash ^ id.charCodeAt(index), 16777619)
+  }
+  hash = Math.imul(hash ^ (hash >>> 15), 2246822507)
+  return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296
+}
+
 function isInsideCampWear(x: number, z: number, margin = 0): boolean {
   const scale = WORLD_LAYOUT_SCALE
 
-  for (const patch of CAMP_WEAR_PATCHES) {
+  for (const patch of activeCampWearPatches) {
     const dx = x - patch.x * scale
     const dz = z - patch.z * scale
     const rotationCos = Math.cos(-patch.rotation)
@@ -1278,8 +1471,12 @@ function createForestVegetationGroup(terrain: ClanWorldTerrainProvider): Group {
     return group
   }
 
-  const fernMaterials = [0x556d40, 0x61794a, 0x708754].map((color) => new MeshStandardMaterial({ color, roughness: 1, flatShading: true }))
-  const shrubMaterials = [0x465233, 0x566841, 0x627347].map((color) => new MeshStandardMaterial({ color, roughness: 1, flatShading: true }))
+  // Undergrowth takes on the ground's own cast: deep green under pines, dusty over sandstone.
+  const ground = landforms[0].surfaceColor ?? 0x93a167
+  const warmth = new Color(ground)
+  const tint = MathUtils.clamp((warmth.r - warmth.g) * 3.4, 0.12, 0.5)
+  const fernMaterials = [0x5c7a40, 0x69864a, 0x7a9656].map((color) => new MeshStandardMaterial({ color: blendColors(color, ground, tint), roughness: 1, flatShading: true }))
+  const shrubMaterials = [0x55683a, 0x627745, 0x6f8650].map((color) => blendColors(color, ground, tint)).map((color) => new MeshStandardMaterial({ color, roughness: 1, flatShading: true }))
 
   for (const [landformIndex, landform] of landforms.entries()) {
     const span = landform.maxX - landform.minX
@@ -1338,7 +1535,8 @@ function createForestVegetationGroup(terrain: ClanWorldTerrainProvider): Group {
       }
 
       patch.rotation.y = scatterNoise(seed * 18.12 + 0.5) * Math.PI * 2
-      patch.position.set(x, surfaceY - LAND_SURFACE_Y, z)
+      patch.position.set(x, surfaceY, z)
+      patch.scale.setScalar(1.05 + scatterNoise(seed * 19.3 + 0.7) * 0.85)
       group.add(patch)
     }
   }
@@ -1414,7 +1612,8 @@ function createMoorVegetationGroup(terrain: ClanWorldTerrainProvider): Group {
       }
 
       patch.rotation.y = scatterNoise(seed * 18.12 + 0.5) * Math.PI * 2
-      patch.position.set(x, surfaceY - LAND_SURFACE_Y, z)
+      patch.position.set(x, surfaceY, z)
+      patch.scale.setScalar(1.05 + scatterNoise(seed * 19.3 + 0.7) * 0.85)
       group.add(patch)
     }
   }
@@ -1431,7 +1630,7 @@ function createCampWearPatchGeometry(
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
-  const angleSegments = 22
+  const angleSegments = 36
   const radialSegments = Math.max(3, Math.ceil((patch.radius * scale) / 1.2))
   const centerX = patch.x * scale
   const centerZ = patch.z * scale
@@ -1443,8 +1642,10 @@ function createCampWearPatchGeometry(
     for (let angleIndex = 0; angleIndex <= angleSegments; angleIndex += 1) {
       const angle = (angleIndex / angleSegments) * Math.PI * 2
       const edgeScale = radialIndex === radialSegments ? 1 : MathUtils.lerp(0.94, 1, radialBlend)
-      const localX = Math.cos(angle) * patch.radius * scale * patch.scaleX * radialBlend * edgeScale
-      const localZ = Math.sin(angle) * patch.radius * scale * patch.scaleZ * radialBlend * edgeScale
+      // A trodden edge, not a drawn ellipse.
+      const wander = 1 + radialBlend * (Math.sin(angle * 3 + patch.x * 1.7) * 0.07 + Math.sin(angle * 7 + patch.z * 2.3) * 0.05)
+      const localX = Math.cos(angle) * patch.radius * scale * patch.scaleX * radialBlend * edgeScale * wander
+      const localZ = Math.sin(angle) * patch.radius * scale * patch.scaleZ * radialBlend * edgeScale * wander
       const x = centerX + localX * cos - localZ * sin
       const z = centerZ + localX * sin + localZ * cos
       positions.push(x, terrain.getSurfaceHeight(x, z) + lift, z)
@@ -1468,14 +1669,16 @@ function createCampWearPatchGeometry(
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  return geometry
+  return ensureUpwardWinding(geometry)
 }
 
 function createCampWearGroup(terrain: ClanWorldTerrainProvider): Group {
   const group = new Group()
   const scale = WORLD_LAYOUT_SCALE
+  // Worn ground is the local soil showing through, so it leans toward the territory's own colour.
+  const groundColor = new Color(terrain.stripLandforms?.[0]?.surfaceColor ?? 0x99a468)
 
-  for (const [index, patch] of CAMP_WEAR_PATCHES.entries()) {
+  for (const [index, patch] of activeCampWearPatches.entries()) {
     if (terrain.isPointInWater(patch.x * scale, patch.z * scale)) {
       continue
     }
@@ -1483,7 +1686,7 @@ function createCampWearGroup(terrain: ClanWorldTerrainProvider): Group {
     const mesh = new Mesh(
       createCampWearPatchGeometry(patch, scale, terrain, CAMP_WEAR_SURFACE_LIFT + patch.height + index * 0.0006),
       new MeshStandardMaterial({
-        color: patch.color,
+        color: new Color(patch.color).lerp(groundColor, 0.42),
         roughness: 1,
         flatShading: true,
       }),
@@ -1566,7 +1769,7 @@ function formatRemedyLabel(remedy: TreatmentRemedy): string {
 function formatCampStores(resources: SimulationSnapshot['resources']): string {
   const featuredHerbs = HERB_DISPLAY_ORDER.filter((herb) => resources.herbStores[herb] > 0).slice(0, 3)
   const featuredSummary = featuredHerbs.map((herb) => `${HERB_METADATA[herb].label} ${resources.herbStores[herb]}`).join(', ')
-  return `${resources.freshKill} prey, ${resources.herbs} herb bundles, ${resources.moss} moss${featuredSummary ? ` (${featuredSummary})` : ''}`
+  return `Fresh-kill ${resources.freshKill} · Herbs ${resources.herbs} · Moss ${resources.moss}${featuredSummary ? ` (${featuredSummary})` : ''}`
 }
 
 function getCatEyeColor(label: string): number {
@@ -2030,6 +2233,8 @@ function getPreyVisualGroundClearance(kind: PreyState['kind']): number {
   switch (kind) {
     case 'bird':
       return 0.06
+    case 'rat':
+      return 0.02
     case 'frog':
       return 0.19
     case 'rabbit':
@@ -2056,6 +2261,7 @@ export class IsoCatsGame {
   private readonly renderer = new WebGLRenderer({ antialias: true, alpha: false })
   private readonly camera = new OrthographicCamera(-12, 12, 8, -8, ORTHOGRAPHIC_CAMERA_NEAR, ORTHOGRAPHIC_CAMERA_FAR)
   private readonly ambientLight = new AmbientLight(0xdce7d9, 1.2)
+  private readonly skyFill = new HemisphereLight(0xdfeefa, 0x6d6a4a, 0.9)
   private readonly sunLight = new DirectionalLight(0xfff1cd, 2.1)
   private readonly moonLight = new DirectionalLight(0xaec4ff, 0.4)
   private readonly lightningLight = new DirectionalLight(0xf4f8ff, 0)
@@ -2120,9 +2326,11 @@ export class IsoCatsGame {
   private readonly audioMasterInput: HTMLInputElement
   private readonly audioAmbientInput: HTMLInputElement
   private readonly audioEffectsInput: HTMLInputElement
+  private readonly audioAlertsInput: HTMLInputElement
   private readonly audioMasterValue: HTMLElement
   private readonly audioAmbientValue: HTMLElement
   private readonly audioEffectsValue: HTMLElement
+  private readonly audioAlertsValue: HTMLElement
   private readonly campOverviewCard: HTMLElement
   private readonly campOverviewAuthority: HTMLElement
   private readonly campOverviewMedicine: HTMLElement
@@ -2132,6 +2340,7 @@ export class IsoCatsGame {
   private readonly saveButton: HTMLButtonElement
   private readonly audioMuteButton: HTMLButtonElement
   private readonly timeLabel: HTMLElement
+  private readonly seasonLabel: HTMLElement
   private readonly stockLabel: HTMLElement
   private readonly speedLabel: HTMLElement
   private readonly selectionLabel: HTMLElement
@@ -2146,6 +2355,15 @@ export class IsoCatsGame {
   private readonly preyVisuals = new Map<string, PreyVisual>()
   private readonly fallenMarkerVisuals = new Map<string, FallenMarkerVisual>()
   private predatorRaidVisual: PredatorRaidVisual | null = null
+  private ratPackVisual: RatPackVisual | null = null
+  private ratKit: RatKit | null = null
+  private cliffWalls: CliffWalls | null = null
+  private waterBankMaterial: MeshStandardMaterial | null = null
+  private readonly denGeometries = new Map<DenStyle, BufferGeometry>()
+  private nestRingGeometry: BufferGeometry | null = null
+  private readonly denProbe = new Vector3()
+  /** Prey hunted by each of this clan's hunt actions, so poses do not depend on action ids. */
+  private readonly huntPreyKinds = new Map<string, PreyKind>()
   private predatorRaidVisualEventId: string | null = null
   private predatorRaidOverlay: PredatorRaidTacticalOverlayVisual | null = null
   private predatorRaidOverlayEventId: string | null = null
@@ -2202,6 +2420,14 @@ export class IsoCatsGame {
   private worldBaseY = SHALLOW_WATER_Y - 0.22
   private animationFrameHandle: number | null = null
   private disposed = false
+  private lastPanelRefreshAt = 0
+  private viewportResizeObserver: ResizeObserver | null = null
+  private stormWasActive: boolean | null = null
+  private readonly canvasListenerAbort = new AbortController()
+  private minimumCameraZoom = BASE_MIN_CAMERA_ZOOM
+  /** True while a pointer is pressed on HUD/panel chrome, so live re-renders cannot swap the element out from under a click. */
+  private uiPointerHeld = false
+  private readonly markupCache = new WeakMap<Element, string>()
 
   public constructor(root: HTMLElement, clanId: ClanId, options: IsoCatsGameOptions = {}) {
     this.root = root
@@ -2215,7 +2441,7 @@ export class IsoCatsGame {
     this.hasLoadableSave = Simulation.hasSavedClanState(clanId)
     this.cameraDistance = Math.ceil(this.world.terrain.bottomRadius + this.world.camera.cameraDistancePadding)
     this.thunderstormRainSpan = this.world.terrain.bottomRadius * 2.5
-    this.audio = new ClanAudioManager(this.root)
+    this.audio = new ClanAudioManager(this.root, createAmbientEmitters(this.world), createClanAmbience(this.world))
     this.root.innerHTML = this.renderShell()
 
     this.viewport = this.mustFind('.viewport-canvas')
@@ -2383,6 +2609,13 @@ export class IsoCatsGame {
     this.pauseMenuDevToggleButton?.addEventListener('click', () => {
       this.toggleDevOptionsVisibility()
     })
+    this.root.addEventListener('pointerdown', this.handleUiPointerDown, true)
+    window.addEventListener('pointerup', this.handleUiPointerRelease, true)
+    window.addEventListener('pointercancel', this.handleUiPointerRelease, true)
+    window.addEventListener('blur', this.handleWindowBlur)
+    this.panelBody.addEventListener('click', this.handlePanelBodyClick)
+    this.selfActionsBlock.addEventListener('click', this.handleSelfActionClick)
+    this.queueBlock.addEventListener('click', this.handleQueueClick)
     this.panelBody.addEventListener('click', (event) => {
       const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('[data-predator-formation-order]') : null
       if (!button) {
@@ -2460,9 +2693,11 @@ export class IsoCatsGame {
     this.audioMasterInput = this.mustFind('[data-audio-master]')
     this.audioAmbientInput = this.mustFind('[data-audio-ambient]')
     this.audioEffectsInput = this.mustFind('[data-audio-effects]')
+    this.audioAlertsInput = this.mustFind('[data-audio-alerts]')
     this.audioMasterValue = this.mustFind('[data-audio-master-value]')
     this.audioAmbientValue = this.mustFind('[data-audio-ambient-value]')
     this.audioEffectsValue = this.mustFind('[data-audio-effects-value]')
+    this.audioAlertsValue = this.mustFind('[data-audio-alerts-value]')
     this.campOverviewCard = this.mustFind('[data-camp-overview-card]')
     this.campOverviewAuthority = this.mustFind('[data-overview-authority]')
     this.campOverviewMedicine = this.mustFind('[data-overview-medicine]')
@@ -2472,6 +2707,7 @@ export class IsoCatsGame {
     this.saveButton = this.mustFind('[data-save-clan]')
     this.audioMuteButton = this.mustFind('[data-audio-mute]')
     this.timeLabel = this.mustFind('[data-time]')
+    this.seasonLabel = this.mustFind('[data-season]')
     this.stockLabel = this.mustFind('[data-stock]')
     this.speedLabel = this.mustFind('[data-speed]')
     this.selectionLabel = this.mustFind('[data-selection]')
@@ -2490,7 +2726,11 @@ export class IsoCatsGame {
       this.syncAudioControls()
     })
     this.audioEffectsInput.addEventListener('input', () => {
-      this.audio.updateSettings({ effectsVolume: Number(this.audioEffectsInput.value) / 100 })
+      this.audio.updateSettings({ lifeVolume: Number(this.audioEffectsInput.value) / 100 })
+      this.syncAudioControls()
+    })
+    this.audioAlertsInput.addEventListener('input', () => {
+      this.audio.updateSettings({ alertsVolume: Number(this.audioAlertsInput.value) / 100 })
       this.syncAudioControls()
     })
     this.audioMuteButton.addEventListener('click', () => {
@@ -2499,11 +2739,8 @@ export class IsoCatsGame {
       this.syncAudioControls()
     })
     this.saveButton.addEventListener('click', () => {
-      const result = this.simulation.saveClanState()
-      if (result.ok) {
-        this.hasLoadableSave = true
-        this.syncPauseMenu()
-      }
+      const result = this.saveProgress()
+      this.syncPauseMenu()
       this.showToast(result.message)
     })
     this.syncAudioControls()
@@ -2529,6 +2766,10 @@ export class IsoCatsGame {
       this.showToast(result.message)
       this.refreshUi()
     })
+
+    for (const action of this.content.prey.actions) {
+      this.huntPreyKinds.set(action.id, action.preyKind)
+    }
 
     this.configureRenderer()
     this.buildScene()
@@ -2566,26 +2807,175 @@ export class IsoCatsGame {
     }
 
     window.removeEventListener('resize', this.handleResize)
+    this.viewportResizeObserver?.disconnect()
+    this.viewportResizeObserver = null
     window.removeEventListener('keydown', this.handleKeyDown)
     window.removeEventListener('keyup', this.handleKeyUp)
-    this.audio.dispose()
+    window.removeEventListener('pointerup', this.handleUiPointerRelease, true)
+    window.removeEventListener('pointercancel', this.handleUiPointerRelease, true)
+    window.removeEventListener('blur', this.handleWindowBlur)
+    this.root.removeEventListener('pointerdown', this.handleUiPointerDown, true)
+    this.canvasListenerAbort.abort()
+    try {
+      this.audio.dispose()
+    } catch (error) {
+      console.warn('Audio teardown failed.', error)
+    }
+
+    // Textures can outlive this camp (three.js shares one module-level lighting LUT between all
+    // renderers, and world modules may share their own). Each renderer registers a 'dispose'
+    // listener on every texture it uploads, so a shared texture pins the old renderer, its canvas
+    // and through them the entire camp. Disposing the textures drops those listeners.
+    const sharedTextures = new Set<Texture>()
+    const releaseMaterial = (material: Material): void => {
+      const compiled = this.renderer.properties.get(material) as { uniforms?: Record<string, { value?: unknown }> } | undefined
+      for (const uniform of Object.values(compiled?.uniforms ?? {})) {
+        if (uniform?.value instanceof Texture) {
+          sharedTextures.add(uniform.value)
+        }
+      }
+      for (const value of Object.values(material)) {
+        if (value instanceof Texture) {
+          sharedTextures.add(value)
+        }
+      }
+      material.dispose()
+    }
 
     this.scene.traverse((object) => {
       if (!(object instanceof Mesh)) {
+        // Shadow-casting lights own a render target on the GPU.
+        ;(object as { shadow?: { dispose?: () => void } }).shadow?.dispose?.()
         return
       }
 
       object.geometry.dispose()
       if (Array.isArray(object.material)) {
-        object.material.forEach((material) => material.dispose())
+        object.material.forEach(releaseMaterial)
         return
       }
 
-      object.material.dispose()
+      releaseMaterial(object.material)
     })
+    sharedTextures.forEach((texture) => texture.dispose())
 
     this.renderer.dispose()
+    // Browsers cap live WebGL contexts (about 16). Without an explicit loss, switching clans a
+    // few times leaves dead camps holding contexts until the oldest one is force-dropped.
+    this.renderer.forceContextLoss()
+    this.catVisuals.clear()
+    this.objectVisuals.clear()
+    this.preyVisuals.clear()
+    this.fallenMarkerVisuals.clear()
+    this.pickables.length = 0
+    this.moveSurfaceMeshes.length = 0
+    // Detach the canvas on its own so anything still holding it cannot pin the rest of the HUD.
+    this.renderer.domElement.remove()
     this.root.innerHTML = ''
+  }
+
+  /** Writes markup only when it changed, so idle frames leave the DOM (hover, focus, in-flight clicks) alone. */
+  private setMarkup(element: Element, markup: string): boolean {
+    if (this.markupCache.get(element) === markup) {
+      return false
+    }
+
+    this.markupCache.set(element, markup)
+    if (markup === '' || element.childNodes.length === 0) {
+      element.innerHTML = markup
+    } else {
+      morphMarkup(element, markup)
+    }
+    return true
+  }
+
+  private readonly handleUiPointerDown = (event: PointerEvent): void => {
+    this.uiPointerHeld = event.target !== this.renderer.domElement
+  }
+
+  private readonly handleUiPointerRelease = (): void => {
+    this.uiPointerHeld = false
+  }
+
+  private readonly handleWindowBlur = (): void => {
+    // Keys released while the window is unfocused never send keyup; drop them so the camera
+    // does not keep drifting when the player comes back.
+    this.keyState.clear()
+    this.dragMode = null
+  }
+
+  private readonly handlePanelBodyClick = (event: MouseEvent): void => {
+    const target = event.target instanceof HTMLElement ? event.target : null
+    if (!target) {
+      return
+    }
+
+    const selectButton = target.closest<HTMLElement>('[data-select-cat]')
+    if (selectButton && this.panelBody.contains(selectButton)) {
+      this.selectCat(selectButton.dataset.selectCat ?? null, true)
+      return
+    }
+
+    const kindButton = target.closest<HTMLElement>('[data-history-kind-filter]')
+    if (kindButton) {
+      const nextFilter = kindButton.dataset.historyKindFilter as NotificationHistoryKindFilter | undefined
+      if (nextFilter && nextFilter !== this.historyKindFilter) {
+        this.historyKindFilter = nextFilter
+        this.refreshUi()
+      }
+      return
+    }
+
+    const toneButton = target.closest<HTMLElement>('[data-history-tone-filter]')
+    if (toneButton) {
+      const nextFilter = toneButton.dataset.historyToneFilter as NotificationHistoryToneFilter | undefined
+      if (nextFilter && nextFilter !== this.historyToneFilter) {
+        this.historyToneFilter = nextFilter
+        this.refreshUi()
+      }
+      return
+    }
+
+    if (target.closest('[data-clear-history]')) {
+      this.simulation.clearNotificationHistory()
+      this.showToast('Saved notification history cleared.')
+      this.refreshUi()
+    }
+  }
+
+  private readonly handleSelfActionClick = (event: MouseEvent): void => {
+    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-self-index]') : null
+    const catId = button?.dataset.selfCatId
+    if (!button || !catId) {
+      return
+    }
+
+    // Re-resolve against live simulation state: the rendered list can be a few frames old.
+    const actions = this.simulation.getAvailableSelfActions(catId).slice(0, 5)
+    const indexed = actions[Number(button.dataset.selfIndex)]
+    const option = indexed && indexed.actionId === button.dataset.selfActionId ? indexed : actions.find((candidate) => candidate.actionId === button.dataset.selfActionId)
+    if (!option) {
+      this.showToast('That action is no longer available.')
+      this.refreshUi()
+      return
+    }
+
+    const result = this.simulation.queuePlayerAction(catId, option)
+    this.showToast(result.message)
+    this.refreshUi()
+  }
+
+  private readonly handleQueueClick = (event: MouseEvent): void => {
+    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-remove-action]') : null
+    const catId = button?.dataset.queueCatId
+    const actionId = button?.dataset.removeAction
+    if (!button || !catId || !actionId) {
+      return
+    }
+
+    const result = this.simulation.removeQueuedAction(catId, actionId)
+    this.showToast(result.message)
+    this.refreshUi()
   }
 
   private getSurfaceHeight(x: number, z: number): number {
@@ -2802,6 +3192,28 @@ export class IsoCatsGame {
     this.campOverviewToggleButton.title = this.campOverviewVisible ? 'Hide the Camp Overview card.' : 'Show the Camp Overview card.'
   }
 
+  /** Launcher seam: persist the open camp through the simulation-owned save path. */
+  public saveProgress(): { ok: boolean; message: string } {
+    if (this.disposed) {
+      return { ok: false, message: `${this.content.clanName} is no longer open.` }
+    }
+
+    const result = this.simulation.saveClanState()
+    if (!result.ok) {
+      return { ok: false, message: result.message }
+    }
+
+    // The simulation swallows storage failures (private mode, full quota), so confirm the save
+    // can actually be read back before telling the player their camp is safe.
+    if (Simulation.getSavedClanStateInfo(this.clanId).status !== 'available') {
+      this.hasLoadableSave = false
+      return { ok: false, message: `${this.content.clanName} could not be saved: this browser is blocking or has run out of storage.` }
+    }
+
+    this.hasLoadableSave = true
+    return { ok: true, message: result.message }
+  }
+
   public setPaused(paused: boolean): void {
     this.screenPaused = paused
     if (paused) {
@@ -2905,6 +3317,7 @@ export class IsoCatsGame {
         <section class="viewport-panel">
           <div class="viewport-hud hud-top">
             <div class="hud-card status-card">
+              <div class="status-card-title eyebrow">${escapeHtml(this.content.clanName)} Camp</div>
               <div class="status-card-compass" aria-label="Map compass">
                 <div class="mini-compass" aria-hidden="true">
                   <span class="mini-compass__ring"></span>
@@ -2921,7 +3334,8 @@ export class IsoCatsGame {
                 </div>
               </div>
               <div class="status-row"><span>Time</span><strong data-time>6:30 dawn</strong></div>
-              <div class="status-row"><span>Stores</span><strong data-stock>10 prey, 14 herb bundles, 22 moss</strong></div>
+              <div class="status-row"><span>Season</span><strong data-season>Moon 1</strong></div>
+              <div class="status-row"><span>Stores</span><strong data-stock>Fresh-kill 10 · Herbs 14 · Moss 22</strong></div>
               <div class="status-row"><span>Speed</span><strong data-speed>▶</strong></div>
               <div class="status-row"><span>Selection</span><strong data-selection>None</strong></div>
               <div class="status-row" data-fps-row hidden><span>FPS</span><strong data-fps>60</strong></div>
@@ -2962,7 +3376,7 @@ export class IsoCatsGame {
         </section>
         <aside class="side-panel">
           <header class="panel-header">
-            <div class="eyebrow" data-panel-mode>Autonomous overview</div>
+            <div class="eyebrow" data-panel-mode>The Clan at a glance</div>
             <h2 data-panel-title>Select a cat</h2>
             <p data-panel-summary>Pick a ${this.content.clanName} cat in the scene to inspect relationships, current needs, and a limited queue of directed actions.</p>
           </header>
@@ -3053,7 +3467,7 @@ export class IsoCatsGame {
                   <div class="pause-menu-section-header">
                     <div class="eyebrow">Settings</div>
                     <h3>Audio and controls</h3>
-                    <p>Adjust browser-persisted audio settings and review the current interaction shortcuts.</p>
+                    <p>Set how much of the camp you hear, and review the camera and interaction controls.</p>
                   </div>
                   <div class="pause-menu-section">
                     <div class="eyebrow">Audio</div>
@@ -3063,14 +3477,19 @@ export class IsoCatsGame {
                         <span>Master <strong data-audio-master-value>80%</strong></span>
                         <input type="range" min="0" max="100" step="1" value="80" data-audio-master>
                       </label>
-                      <label class="audio-control-row">
-                        <span>Ambient <strong data-audio-ambient-value>72%</strong></span>
-                        <input type="range" min="0" max="100" step="1" value="72" data-audio-ambient>
+                      <label class="audio-control-row" title="Wind, wildlife, water, roads and storms of the territory. Quiet by design; calls are occasional.">
+                        <span>Ambience <strong data-audio-ambient-value>60%</strong></span>
+                        <input type="range" min="0" max="100" step="1" value="60" data-audio-ambient>
                       </label>
-                      <label class="audio-control-row">
-                        <span>Effects <strong data-audio-effects-value>84%</strong></span>
-                        <input type="range" min="0" max="100" step="1" value="84" data-audio-effects>
+                      <label class="audio-control-row" title="Paws, purrs, eating and drinking near where you are looking. Grows louder as you zoom in.">
+                        <span>Camp life <strong data-audio-effects-value>60%</strong></span>
+                        <input type="range" min="0" max="100" step="1" value="60" data-audio-effects>
                       </label>
+                      <label class="audio-control-row" title="Short chimes for raids, births, deaths, ceremonies, sickness and storms. Always audible, wherever the camera is.">
+                        <span>Alerts <strong data-audio-alerts-value>80%</strong></span>
+                        <input type="range" min="0" max="100" step="1" value="80" data-audio-alerts>
+                      </label>
+                      <p class="audio-mix-note">Camp sounds come from what is on screen: zoom in to hear the cats, zoom out for quiet. Important events always chime.</p>
                       <button type="button" class="secondary-button audio-mute-button" data-audio-mute>Mute sound</button>
                     </div>
                   </div>
@@ -3100,14 +3519,25 @@ export class IsoCatsGame {
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = PCFSoftShadowMap
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    this.renderer.setSize(this.viewport.clientWidth, this.viewport.clientHeight)
+    this.renderer.setSize(Math.max(this.viewport.clientWidth, 1), Math.max(this.viewport.clientHeight, 1), false)
     this.viewport.append(this.renderer.domElement)
     this.renderer.domElement.className = 'game-canvas'
-    this.renderer.domElement.addEventListener('contextmenu', (event: MouseEvent) => event.preventDefault())
+    this.renderer.domElement.addEventListener('contextmenu', (event: MouseEvent) => event.preventDefault(), {
+      signal: this.canvasListenerAbort.signal,
+    })
 
     this.scene.background = this.skyColor
 
     window.addEventListener('resize', this.handleResize)
+    // The viewport also changes size without a window resize (stacked layout, screen switches).
+    if (typeof ResizeObserver !== 'undefined') {
+      this.viewportResizeObserver = new ResizeObserver(() => {
+        if (!this.disposed && !this.screenPaused) {
+          this.handleResize()
+        }
+      })
+      this.viewportResizeObserver.observe(this.viewport)
+    }
     this.handleResize()
   }
 
@@ -3116,9 +3546,23 @@ export class IsoCatsGame {
       return
     }
 
+    // Leave browser/OS chords (Ctrl+R, Ctrl+P, Alt+Left, Cmd+1...) alone.
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return
+    }
+
     const key = event.key.toLowerCase()
 
     if (event.key === 'Escape') {
+      if (event.repeat) {
+        return
+      }
+
+      if (!this.menu.classList.contains('hidden')) {
+        this.hideMenu()
+        return
+      }
+
       if (this.userPaused) {
         if (this.pauseMenuPrompt) {
           this.pauseMenuPrompt = null
@@ -3139,7 +3583,8 @@ export class IsoCatsGame {
     }
 
     if (key === '0' || key === 'p') {
-      if (this.hasBlockingDecisionOverlay()) {
+      // A held key auto-repeats; without this the pause menu strobes open and shut.
+      if (event.repeat || this.hasBlockingDecisionOverlay()) {
         return
       }
 
@@ -3153,6 +3598,10 @@ export class IsoCatsGame {
     }
 
     if (key === '1' || key === '2' || key === '3') {
+      if (event.repeat) {
+        return
+      }
+
       this.simulation.setSpeedMultiplier(SIMULATION_SPEED_BY_KEY[key])
       if (this.userPaused) {
         this.closePauseMenu()
@@ -3164,6 +3613,10 @@ export class IsoCatsGame {
     }
 
     if (this.userPaused) {
+      return
+    }
+
+    if (event.repeat && (key === 'q' || key === 'e' || key === 'r')) {
       return
     }
 
@@ -3183,6 +3636,10 @@ export class IsoCatsGame {
       this.handleResize()
       return
     }
+    if (key.startsWith('arrow') || key === ' ') {
+      // Keep arrow-key panning from also scrolling the page in the stacked (narrow) layout.
+      event.preventDefault()
+    }
     this.keyState.add(key)
   }
 
@@ -3191,9 +3648,17 @@ export class IsoCatsGame {
   }
 
   private readonly handleResize = (): void => {
-    const width = Math.max(this.viewport.clientWidth, 1)
-    const height = Math.max(this.viewport.clientHeight, 1)
-    this.renderer.setSize(width, height)
+    const width = this.viewport.clientWidth
+    const height = this.viewport.clientHeight
+    if (width < 2 || height < 2) {
+      // Hidden behind the world map (display: none). Keep the last good size instead of
+      // collapsing the canvas to 1x1 and re-deriving zoom limits from a bogus aspect ratio.
+      return
+    }
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // CSS sizes the canvas (100% of its host); only the drawing buffer is resized here.
+    this.renderer.setSize(width, height, false)
 
     const aspect = width / height
     this.syncCameraProjection(aspect)
@@ -3288,7 +3753,8 @@ export class IsoCatsGame {
 
   private syncCameraProjection(aspect = this.viewport.clientWidth / Math.max(this.viewport.clientHeight, 1)): void {
     const requirements = this.getCameraProjectionRequirements()
-    this.cameraZoom = Math.max(this.cameraZoom, this.getMinimumCameraZoomForRequirements(requirements, aspect))
+    this.minimumCameraZoom = this.getMinimumCameraZoomForRequirements(requirements, aspect)
+    this.cameraZoom = MathUtils.clamp(this.cameraZoom, this.minimumCameraZoom, Math.max(this.minimumCameraZoom, MAX_CAMERA_ZOOM))
     const viewSize = 12 / this.cameraZoom
     this.camera.left = -viewSize * aspect
     this.camera.right = viewSize * aspect
@@ -3297,6 +3763,14 @@ export class IsoCatsGame {
     this.camera.near = Math.min(ORTHOGRAPHIC_CAMERA_NEAR, requirements.minProjectedDepth - ORTHOGRAPHIC_CAMERA_DEPTH_PADDING)
     this.camera.far = Math.max(ORTHOGRAPHIC_CAMERA_FAR, requirements.maxProjectedDepth + ORTHOGRAPHIC_CAMERA_DEPTH_PADDING)
     this.camera.updateProjectionMatrix()
+    // Offset units are fractions of the depth range, which changes with the view. Keep the lift at a
+    // few hundredths of a world unit so banks beat the ground beneath them, and water
+    // beats a stream bed lying level with it, without either covering a nest.
+    const depthUnitsPerWorldUnit = 2 ** 24 / Math.max(1, this.camera.far - this.camera.near)
+    if (this.waterBankMaterial) {
+      this.waterBankMaterial.polygonOffsetUnits = -0.07 * depthUnitsPerWorldUnit
+    }
+    this.waterMaterial.polygonOffsetUnits = -0.13 * depthUnitsPerWorldUnit
   }
 
   private getMinimumCameraZoom(aspect = this.viewport.clientWidth / Math.max(this.viewport.clientHeight, 1)): number {
@@ -3305,6 +3779,7 @@ export class IsoCatsGame {
 
   private buildScene(): void {
     this.scene.add(this.ambientLight)
+    this.scene.add(this.skyFill)
 
     const shadowExtent = Math.ceil(this.world.terrain.bottomRadius * this.world.camera.shadowExtentMultiplier)
     const waterSpan = Math.ceil(this.world.terrain.bottomRadius * this.world.camera.waterSpanMultiplier)
@@ -3393,7 +3868,7 @@ export class IsoCatsGame {
     for (const landform of this.world.terrain.stripLandforms ?? []) {
       const stripMesh = new Mesh(
         createStripLandformGeometry(landform, this.world.terrain),
-        new MeshStandardMaterial({ color: 0x93a167, roughness: 0.98, flatShading: false }),
+        new MeshStandardMaterial({ color: landform.surfaceColor ?? 0x93a167, roughness: 0.98, flatShading: false, vertexColors: true }),
       )
       stripMesh.receiveShadow = true
       stripMesh.castShadow = true
@@ -3413,12 +3888,23 @@ export class IsoCatsGame {
       this.scene.add(stripShoreline)
     }
 
-    const authoredWaterBankMaterial = new MeshStandardMaterial({ color: 0xc8af86, roughness: 0.98, flatShading: false })
+    // Banks and water follow the ground on a different grid; the offset stops it poking through them.
+    const authoredWaterBankMaterial = new MeshStandardMaterial({
+      color: new Color(0xc8af86).lerp(new Color(this.world.terrain.stripLandforms?.[0]?.surfaceColor ?? 0xc8af86), 0.35),
+      roughness: 0.98,
+      flatShading: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 0,
+    })
+    this.waterBankMaterial = authoredWaterBankMaterial
+    if ((this.world.terrain.waterFeatures?.length ?? 0) > 0) {
+      this.waterMaterial.polygonOffset = true
+    }
     for (const feature of this.world.terrain.waterFeatures ?? []) {
       const bankGeometry =
         feature.kind === 'stream'
-          ? createStreamWaterFeatureGeometry(feature, feature.bankHalfWidth, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.02)
-          : createPoolWaterFeatureGeometry(feature, feature.bankRadiusX, feature.bankRadiusZ, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.02)
+          ? createStreamWaterFeatureGeometry(feature, feature.bankHalfWidth, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05)
+          : createPoolWaterFeatureGeometry(feature, feature.bankRadiusX, feature.bankRadiusZ, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05)
       const waterGeometry =
         feature.kind === 'stream'
           ? createStreamWaterFeatureGeometry(feature, feature.halfWidth, () => feature.waterY)
@@ -3452,19 +3938,25 @@ export class IsoCatsGame {
       this.scene.add(this.shorelineLapMesh)
     }
 
+    // Only the island camp uses the hand-authored RiverClan wear layout.
+    const derivedWear = this.world.terrain.renderWaterPlane === false ? deriveCampWearPatches(this.simulation.getSnapshot().objects) : null
+    activeCampWearPatches = derivedWear?.patches ?? CAMP_WEAR_PATCHES
+    activeCampWearCenter = derivedWear?.center ?? { x: 0, z: 0 }
     const campWear = createCampWearGroup(this.world.terrain)
     this.scene.add(campWear)
     const vegetationStyle = this.world.terrain.proceduralVegetationStyle ?? 'shoreline'
     if (vegetationStyle === 'shoreline') {
-      const islandVegetation = createIslandVegetationGroup(this.world.terrain)
+      const islandVegetation = bakeStaticGroup(createIslandVegetationGroup(this.world.terrain))
       this.scene.add(islandVegetation)
     } else if (vegetationStyle === 'forest') {
-      const forestVegetation = createForestVegetationGroup(this.world.terrain)
+      const forestVegetation = bakeStaticGroup(createForestVegetationGroup(this.world.terrain))
       this.scene.add(forestVegetation)
     } else if (vegetationStyle === 'moor') {
-      const moorVegetation = createMoorVegetationGroup(this.world.terrain)
+      const moorVegetation = bakeStaticGroup(createMoorVegetationGroup(this.world.terrain))
       this.scene.add(moorVegetation)
     }
+    this.cliffWalls = new CliffWalls(this.world.terrain)
+    this.scene.add(this.cliffWalls.root)
     this.createThunderstormVisuals()
 
     this.applyTimeOfDayLighting(this.simulation.getSnapshot().timeOfDay)
@@ -4439,8 +4931,43 @@ export class IsoCatsGame {
     return root
   }
 
+  /** Raises the den an object is authored with, its mouth turned toward the camp clearing. */
+  private createDenShelter(group: Group, object: WorldObject): DenShelter | undefined {
+    if (!object.denStyle) {
+      return undefined
+    }
+
+    let geometry = this.denGeometries.get(object.denStyle)
+    if (!geometry) {
+      geometry = createDenGeometry(object.denStyle, this.world.terrain.cliffWalls?.find((wall) => wall.material === 'sandstone')?.faceColor)
+      this.denGeometries.set(object.denStyle, geometry)
+    }
+    const den = new DenShelter(geometry)
+    den.mesh.scale.setScalar(MathUtils.clamp(object.radius / (2.3 * WORLD_LAYOUT_SCALE), 0.88, 1.15))
+    den.mesh.rotation.y = Math.atan2(activeCampWearCenter.x - object.position.x, activeCampWearCenter.z - object.position.z)
+    group.add(den.mesh)
+    return den
+  }
+
+  /** Opens dens that hold a cat, or that the player has zoomed in on. */
+  private updateDenShelter(object: WorldObject, visual: ObjectVisual, cats: readonly CatState[], deltaSeconds: number): void {
+    const den = visual.den
+    if (!den) {
+      return
+    }
+
+    const reach = visual.denReach ?? 2.2
+    const occupied = cats.some(
+      (cat) => cat.lifeState === 'living' && Math.hypot(cat.position.x - object.position.x, cat.position.z - object.position.z) < reach,
+    )
+    const focusDistance = Math.hypot(this.cameraFocus.x - object.position.x, this.cameraFocus.z - object.position.z)
+    const closeUp = this.cameraZoom > 1.15 && focusDistance < 7
+    this.denProbe.set(object.position.x, visual.root.position.y + 0.5, object.position.z).applyMatrix4(this.camera.matrixWorldInverse)
+    den.update(occupied || closeUp ? 1 : 0, deltaSeconds, this.denProbe)
+  }
+
   private createObjectVisual(object: WorldObject): ObjectVisual {
-    const group = new Group()
+    let group = new Group()
     const surfaceY = this.getSurfaceHeight(object.position.x, object.position.z)
     const lowProfileWater = object.kind === 'water' && (this.world.terrain.waterFeatures?.length ?? 0) > 0
     const groupY = lowProfileWater ? surfaceY : getObjectPlacementY(object, this.world.terrain)
@@ -4450,29 +4977,38 @@ export class IsoCatsGame {
     let herbPatchGrowthGroup: Group | undefined
     let nestRing: Mesh | undefined
     let nestBed: Mesh | undefined
+    let den: DenShelter | undefined
     const nestMossClumps: Mesh[] = []
     switch (object.kind) {
       case 'tree': {
+        // Turned by a hash of the id, so a stand of trees or a gorse bank never looks stamped out.
+        const plant = new Group()
+        plant.rotation.y = hashUnit(object.id) * Math.PI * 2
+        const bushRadius = object.treeVariant === 'gorse-bush' ? 1.432 : object.treeVariant === 'heather-clump' ? 1.241 : null
+        if (bushRadius !== null) {
+          plant.scale.setScalar(MathUtils.clamp(object.radius / bushRadius, 0.7, 1.6))
+        }
+        group.add(plant)
         body =
           object.treeVariant === 'willow'
-            ? this.createWillowTreeBody(group)
+            ? this.createWillowTreeBody(plant)
             : object.treeVariant === 'pine'
-              ? this.createPineTreeBody(group)
+              ? this.createPineTreeBody(plant)
               : object.treeVariant === 'oak-giant'
-                ? this.createOakGiantTreeBody(group)
+                ? this.createOakGiantTreeBody(plant)
                 : object.treeVariant === 'sycamore'
-                  ? this.createSycamoreTreeBody(group)
+                  ? this.createSycamoreTreeBody(plant)
                   : object.treeVariant === 'gorse-bush'
-                    ? this.createGorseBushBody(group)
+                    ? this.createGorseBushBody(plant)
                     : object.treeVariant === 'heather-clump'
-                      ? this.createHeatherClumpBody(group)
-              : this.createDefaultTreeBody(group)
+                      ? this.createHeatherClumpBody(plant)
+              : this.createDefaultTreeBody(plant)
         break
       }
       case 'nest': {
         body = new Mesh(
-          new TorusGeometry(1.2, 0.35, 10, 18),
-          new MeshStandardMaterial({ color: 0x8c6d4f, roughness: 1, flatShading: true }),
+          (this.nestRingGeometry ??= createNestRingGeometry()),
+          new MeshStandardMaterial({ color: 0x8c6d4f, roughness: 1, flatShading: true, vertexColors: true, side: DoubleSide }),
         )
         nestRing = body
         body.rotation.x = Math.PI / 2
@@ -4522,6 +5058,7 @@ export class IsoCatsGame {
           group.add(mossClump)
           nestMossClumps.push(mossClump)
         }
+        den = this.createDenShelter(group, object)
         break
       }
       case 'water': {
@@ -4532,6 +5069,8 @@ export class IsoCatsGame {
             new MeshStandardMaterial({ transparent: true, opacity: 0, depthWrite: false }),
           )
           body.position.y = 0.02
+          // The pool itself is part of the terrain; this unseen disc is what the player clicks.
+          body.userData.pickProxy = true
           group.add(body)
           break
         }
@@ -4595,6 +5134,25 @@ export class IsoCatsGame {
         break
       }
       case 'medicine-den': {
+        den = this.createDenShelter(group, object)
+        if (den) {
+          body = den.mesh
+          // A moss bed for a patient and a few sorted bundles of leaves.
+          const patientBed = new Mesh(new SphereGeometry(0.95, 12, 8), new MeshStandardMaterial({ color: 0x73845a, roughness: 1, flatShading: true }))
+          patientBed.scale.set(1.1, 0.17, 0.9)
+          patientBed.position.y = 0.1
+          patientBed.receiveShadow = true
+          group.add(patientBed)
+          for (const [index, color] of [0x5f7f3d, 0xb79a4a, 0x8a9a62].entries()) {
+            const bundle = new Mesh(new SphereGeometry(0.19, 7, 5), new MeshStandardMaterial({ color, roughness: 1, flatShading: true }))
+            const angle = den.mesh.rotation.y + Math.PI * (0.62 + index * 0.17)
+            bundle.scale.set(1.2, 0.6, 0.9)
+            bundle.position.set(Math.sin(angle) * 1.3, 0.1, Math.cos(angle) * 1.3)
+            group.add(bundle)
+          }
+          break
+        }
+
         body = new Mesh(
           new CylinderGeometry(1.2, 1.8, 1.7, 8),
           new MeshStandardMaterial({ color: 0x6e7351, roughness: 1, flatShading: true }),
@@ -4634,6 +5192,18 @@ export class IsoCatsGame {
         break
       }
       case 'reed-marker': {
+        if (object.markerVariant === 'twoleg-barn') {
+          body = new Mesh(
+            createDerelictBarnGeometry(object.radius, Math.floor(hashUnit(object.id) * 100000)),
+            new MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, side: DoubleSide }),
+          )
+          // The doorway faces the camp, which sits around the world origin.
+          body.rotation.y = Math.atan2(-object.position.x, -object.position.z)
+          body.castShadow = true
+          body.receiveShadow = true
+          group.add(body)
+          break
+        }
         body =
           object.markerVariant === 'bramble-wall'
             ? this.createBrambleWallMarkerBody(group)
@@ -4714,6 +5284,18 @@ export class IsoCatsGame {
       }
       case 'lookout-rock':
       default: {
+        if (object.rockVariant === 'rubbish-heap') {
+          // Same outer radius as the plain rock below.
+          const heapRadius = 2.5 * 1.06 * MathUtils.clamp(object.radius / 2.3, 1, 2.4)
+          body = new Mesh(
+            createRubbishHeapGeometry(heapRadius, Math.floor(hashUnit(object.id) * 100000)),
+            new MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
+          )
+          body.castShadow = true
+          body.receiveShadow = true
+          group.add(body)
+          break
+        }
         body = new Mesh(
           createFlatTopRockGeometry(2.5, 1.3, 1.8, {
             topScaleX: 0.72,
@@ -4727,11 +5309,29 @@ export class IsoCatsGame {
           new MeshStandardMaterial({ color: 0x6a715f, roughness: 1, flatShading: true }),
         )
         body.position.y = 0.75
+        if (object.kind === 'lookout-rock') {
+          // The mesh was sized for RiverClan's small rock; grow the footprint to the authored
+          // radius so Highrock, the Rockpile and the Skyrock read as the landmarks they are.
+          // Height stays put so cats still stand on the same walkable top.
+          const footprint = MathUtils.clamp(object.radius / 2.3, 1, 2.4)
+          body.scale.set(footprint, 1, footprint)
+        }
         body.castShadow = true
         body.receiveShadow = true
         group.add(body)
         break
       }
+    }
+
+    // Scenery never changes shape, so each piece is drawn as one mesh. Nests, dens and clear
+    // water keep their parts because those are animated or transparent.
+    if (herbPatchGrowthGroup) {
+      const bakedPatch = bakeStaticGroup(herbPatchGrowthGroup, Number.POSITIVE_INFINITY)
+      group.remove(herbPatchGrowthGroup)
+      group.add(bakedPatch)
+      herbPatchGrowthGroup = bakedPatch
+    } else if (object.kind !== 'nest' && object.kind !== 'water' && !den && !object.rockVariant && object.markerVariant !== 'twoleg-barn') {
+      group = bakeStaticGroup(group, Number.POSITIVE_INFINITY)
     }
 
     const highlight = new Mesh(
@@ -4758,6 +5358,8 @@ export class IsoCatsGame {
       nestRing,
       nestBed,
       nestMossClumps: nestMossClumps.length > 0 ? nestMossClumps : undefined,
+      den,
+      denReach: den ? 2.15 * den.mesh.scale.x : undefined,
     }
 
     if (object.kind === 'nest') {
@@ -4783,9 +5385,15 @@ export class IsoCatsGame {
     let tail: Group | null = null
     const limbRoots: Group[] = []
     let accent: Mesh | null = null
+    let rat: RatParts | null = null
 
     let body: Mesh
-    if (prey.kind === 'fish') {
+    if (prey.kind === 'rat') {
+      this.ratKit ??= new RatKit()
+      rat = this.ratKit.create()
+      body = rat.body
+      group.add(rat.root)
+    } else if (prey.kind === 'fish') {
       body = new Mesh(
         new SphereGeometry(0.28, 10, 8),
         new MeshStandardMaterial({
@@ -4841,10 +5449,15 @@ export class IsoCatsGame {
       body.scale.set(0.98, 0.74, 1.48)
       body.position.y = 0.17
     }
-    body.castShadow = true
-    group.add(body)
+    if (!rat) {
+      body.castShadow = true
+      group.add(body)
+    }
 
-    if (prey.kind === 'fish') {
+    if (rat) {
+      head = rat.head
+      tail = rat.tail
+    } else if (prey.kind === 'fish') {
       const belly = new Mesh(
         new SphereGeometry(0.21, 10, 8),
         new MeshStandardMaterial({ color: 0xe6f1ef, roughness: 0.35, metalness: 0.02, flatShading: true }),
@@ -5455,6 +6068,7 @@ export class IsoCatsGame {
       accent,
       splashRings,
       splashSpikes,
+      rat,
       facing: initialFacing,
       lastPosition: new Vector3(prey.position.x, preySurfaceY + groundClearance, prey.position.z),
       gaitPhase: Math.random() * Math.PI * 2,
@@ -5882,10 +6496,11 @@ export class IsoCatsGame {
       facing: initialFacing,
       lastPosition: new Vector3(cat.position.x, cat.position.y, cat.position.z),
       gaitPhase: Math.random() * Math.PI * 2,
+      nestShift: new Vector3(),
     }
   }
 
-  private createPredatorRaidVisual(kind: PredatorRaidKind): PredatorRaidVisual {
+  private createPredatorRaidVisual(kind: Exclude<PredatorRaidKind, 'rat-attack'>): PredatorRaidVisual {
     const group = new Group()
 
     const config =
@@ -6224,36 +6839,60 @@ export class IsoCatsGame {
     }
   }
 
+  private removePredatorRaidVisual(): void {
+    const root = this.predatorRaidVisual?.root ?? this.ratPackVisual?.root
+    if (root) {
+      this.unregisterPickable(root)
+      this.scene.remove(root)
+      if (this.predatorRaidVisual) {
+        root.traverse((node: Object3D) => {
+          if (node instanceof Mesh) {
+            node.geometry.dispose()
+            ;(node.material as Material).dispose()
+          }
+        })
+      }
+    }
+    this.predatorRaidVisual = null
+    this.ratPackVisual = null
+    this.predatorRaidVisualEventId = null
+  }
+
   private syncPredatorRaidVisual(event: ActiveWorldEvent | null): void {
     if (!event?.predatorRaid || !isPredatorRaidKind(event.kind)) {
-      if (this.predatorRaidVisual) {
-        this.unregisterPickable(this.predatorRaidVisual.root)
-        this.scene.remove(this.predatorRaidVisual.root)
-      }
+      this.removePredatorRaidVisual()
       if (this.inspectedTarget?.type === 'predator') {
         this.inspectedTarget = null
       }
-      this.predatorRaidVisual = null
-      this.predatorRaidVisualEventId = null
       return
     }
 
-    if (this.predatorRaidVisual && this.predatorRaidVisualEventId === event.id) {
+    if ((this.predatorRaidVisual || this.ratPackVisual) && this.predatorRaidVisualEventId === event.id) {
       return
     }
 
-    if (this.predatorRaidVisual) {
-      this.unregisterPickable(this.predatorRaidVisual.root)
-      this.scene.remove(this.predatorRaidVisual.root)
+    this.removePredatorRaidVisual()
+    let root: Group
+    if (event.kind === 'rat-attack') {
+      this.ratKit ??= new RatKit()
+      this.ratPackVisual = new RatPackVisual(this.ratKit)
+      root = this.ratPackVisual.root
+    } else {
+      this.predatorRaidVisual = this.createPredatorRaidVisual(event.kind)
+      root = this.predatorRaidVisual.root
     }
-
-    this.predatorRaidVisual = this.createPredatorRaidVisual(event.kind)
     this.predatorRaidVisualEventId = event.id
-    this.scene.add(this.predatorRaidVisual.root)
-    this.registerPickable(this.predatorRaidVisual.root, { type: 'predator', id: event.id })
+    this.scene.add(root)
+    this.registerPickable(root, { type: 'predator', id: event.id })
   }
 
   private updatePredatorRaidVisual(event: ActiveWorldEvent | null, now: number, deltaMs: number): void {
+    if (this.ratPackVisual && event?.predatorRaid) {
+      this.ratPackVisual.update(event.predatorRaid, now, Math.max(0.001, deltaMs / 1000), (x, z) => this.getSurfaceHeight(x, z))
+      this.applyProjectedRenderOrder(this.ratPackVisual.root, { position: event.predatorRaid.predatorPosition })
+      return
+    }
+
     const visual = this.predatorRaidVisual
     if (!visual || !event?.predatorRaid || !isPredatorRaidKind(event.kind)) {
       return
@@ -6568,12 +7207,13 @@ export class IsoCatsGame {
     overlay.surroundRing.visible = predatorRaid.chosenFormation === 'surround'
     overlay.collapseRing.visible = predatorRaid.chosenFormation === 'collapse'
     overlay.screenArc.visible = predatorRaid.chosenFormation === 'screen'
-    overlay.surroundRing.scale.set(visibleRadius, 1, visibleRadius)
-    overlay.collapseRing.scale.set(visibleRadius, 1, visibleRadius)
-    overlay.screenArc.scale.set(visibleRadius, 1, visibleRadius)
+    overlay.surroundRing.scale.set(visibleRadius, visibleRadius, 1)
+    overlay.collapseRing.scale.set(visibleRadius, visibleRadius, 1)
+    overlay.screenArc.scale.set(visibleRadius, visibleRadius, 1)
 
     if (overlay.screenArc.visible) {
-      const span = this.getPredatorRaidAngleSpan(predatorRaid.participantStates.map((participant) => participant.orbitAngle))
+      // The arc lies flat after a -90 degree tilt, which mirrors its angles.
+      const span = this.getPredatorRaidAngleSpan(predatorRaid.participantStates.map((participant) => -participant.orbitAngle))
       this.setPredatorRaidScreenArc(overlay, span.start, span.length)
     }
 
@@ -6884,14 +7524,44 @@ export class IsoCatsGame {
 
   private setupInput(): void {
     const canvas = this.renderer.domElement
+    // Every canvas listener is tied to one abort signal: a disposed camp's canvas (and the WebGL
+    // context it owns) can outlive the camp, and its listeners must not keep the whole game alive.
+    const listen = <K extends keyof HTMLElementEventMap>(
+      type: K,
+      handler: (event: HTMLElementEventMap[K]) => void,
+      options: AddEventListenerOptions = {},
+    ): void => {
+      canvas.addEventListener(type, handler, { ...options, signal: this.canvasListenerAbort.signal })
+    }
 
-    canvas.addEventListener('pointerdown', (event: PointerEvent) => {
+    listen('pointerdown', (event: PointerEvent) => {
+      if (this.isRuntimePaused()) {
+        return
+      }
+
       this.dragMode = event.button === 2 ? 'rotate' : event.button === 1 ? 'pan' : null
       this.dragDistance = 0
       this.lastPointer.set(event.clientX, event.clientY)
+      if (this.dragMode) {
+        // Capture so a drag that leaves the canvas (or is released over the HUD) still ends.
+        try {
+          canvas.setPointerCapture(event.pointerId)
+        } catch {
+          // Synthetic or already-released pointers cannot be captured; the buttons check below covers them.
+        }
+      }
+      if (event.button === 1) {
+        // Middle-drag pans; suppress the browser's autoscroll cursor.
+        event.preventDefault()
+      }
     })
 
-    canvas.addEventListener('pointermove', (event: PointerEvent) => {
+    listen('pointermove', (event: PointerEvent) => {
+      if (this.dragMode && event.buttons === 0) {
+        // The button was released somewhere we never saw a pointerup.
+        this.dragMode = null
+      }
+
       if (!this.dragMode) {
         this.updateHoveredTarget(this.pickWorld(event.clientX, event.clientY))
         return
@@ -6904,7 +7574,7 @@ export class IsoCatsGame {
 
       if (this.dragMode === 'rotate') {
         this.cameraYaw -= dx * 0.008
-        this.cameraPitch = MathUtils.clamp(this.cameraPitch - dy * 0.006, 0.42, 1.02)
+        this.cameraPitch = MathUtils.clamp(this.cameraPitch - dy * 0.006, MIN_CAMERA_PITCH, MAX_CAMERA_PITCH)
       } else {
         const panScale = 0.024 / this.cameraZoom
         this.panCamera(dx * panScale, -dy * panScale)
@@ -6912,13 +7582,21 @@ export class IsoCatsGame {
       this.updateCameraTransform()
     })
 
-    canvas.addEventListener('pointerleave', () => {
+    listen('pointerleave', () => {
       if (this.hoveredTarget) {
         this.hoveredTarget = null
       }
     })
 
-    canvas.addEventListener('pointerup', (event: PointerEvent) => {
+    listen('pointerup', (event: PointerEvent) => {
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId)
+      }
+      if (this.isRuntimePaused()) {
+        this.dragMode = null
+        return
+      }
+
       if (event.button === 0 && this.dragDistance < 6) {
         this.handleClick(event.clientX, event.clientY)
       } else if (event.button === 2 && this.dragDistance < 6) {
@@ -6927,12 +7605,25 @@ export class IsoCatsGame {
       this.dragMode = null
     })
 
-    canvas.addEventListener('wheel', (event: WheelEvent) => {
+    listen('pointercancel', () => {
+      this.dragMode = null
+    })
+
+    listen('auxclick', (event: MouseEvent) => {
       event.preventDefault()
+    })
+
+    listen('wheel', (event: WheelEvent) => {
+      event.preventDefault()
+      if (this.isRuntimePaused() || event.deltaY === 0) {
+        return
+      }
+
       const direction = event.deltaY > 0 ? 0.92 : 1.08
       this.cameraZoom = MathUtils.clamp(this.cameraZoom * direction, this.getMinimumCameraZoom(), MAX_CAMERA_ZOOM)
+      this.hideMenu()
       this.handleResize()
-    })
+    }, { passive: false })
 
     window.addEventListener('keydown', this.handleKeyDown)
     window.addEventListener('keyup', this.handleKeyUp)
@@ -6958,6 +7649,7 @@ export class IsoCatsGame {
   private handleRightClick(clientX: number, clientY: number): void {
     this.hideMenu()
     if (!this.selectedCatId) {
+      this.showToast('Left-click a cat first, then right-click to give them something to do.')
       return
     }
 
@@ -7125,7 +7817,7 @@ export class IsoCatsGame {
     const targetKind = target.type === 'cat' && target.id === this.selectedCatId ? 'Self' : resolvedTarget?.kindLabel ?? formatTargetKindLabel(target.type)
 
     if (actions.length === 0) {
-      this.showToast(`${selectedCat.name} has no good action for ${targetLabel.toLowerCase()} right now.`)
+      this.showToast(`${selectedCat.name} has nothing useful to do with ${targetLabel} right now.`)
       return
     }
 
@@ -7246,7 +7938,7 @@ export class IsoCatsGame {
     }
 
     const triggered = this.simulation.triggerWorldEvent(kind)
-    this.showToast(triggered ? `Test mode triggered ${label}.` : `Could not trigger ${label}.`)
+    this.showToast(triggered ? `Test mode triggered ${label}.` : `Could not trigger ${label}: the camp does not meet its conditions right now.`)
     this.refreshUi()
   }
 
@@ -7274,8 +7966,13 @@ export class IsoCatsGame {
     return `${fps}`
   }
 
+  /** Screen rotation of world north. Worlds authored with north at +z are half a turn round. */
+  private getNorthScreenRotation(): number {
+    return Math.PI / 2 - this.cameraYaw + (this.world.camera.northIsPositiveZ ? Math.PI : 0)
+  }
+
   private formatCompassHeadingLabel(): string {
-    const normalizedNorthRotation = ((Math.PI / 2 - this.cameraYaw) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)
+    const normalizedNorthRotation = (this.getNorthScreenRotation() % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)
     const octant = Math.round(normalizedNorthRotation / (Math.PI / 4)) % COMPASS_CARDINAL_LABELS.length
     return COMPASS_CARDINAL_LABELS[octant]
   }
@@ -7286,14 +7983,35 @@ export class IsoCatsGame {
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
+    // Selection rings, hover highlights and status puffs are flat transparent overlays that are
+    // usually invisible (opacity 0) and wider than the thing they mark. The raycaster ignores
+    // opacity, so they must not win a click over the solid cat or object actually under the cursor.
+    let overlayTarget: InspectableTargetRef | null = null
     const hits = this.raycaster.intersectObjects(this.pickables, false)
     for (const hit of hits) {
-      const target = this.pickLookup.get(hit.object as Mesh)
-      if (target) {
-        return target
+      const mesh = hit.object as Mesh
+      const target = this.pickLookup.get(mesh)
+      if (!target || !isVisibleInScene(mesh)) {
+        continue
       }
+
+      // Opened-up den walls and water discs answer a click only if nothing solid is under it.
+      if (mesh.userData.clickThrough === true || mesh.userData.pickProxy === true) {
+        overlayTarget ??= target
+        continue
+      }
+
+      const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+      if (material && material.transparent && !material.depthWrite) {
+        if (material.opacity >= 0.05) {
+          overlayTarget ??= target
+        }
+        continue
+      }
+
+      return target
     }
-    return null
+    return overlayTarget
   }
 
   private pickGroundPoint(clientX: number, clientY: number): Vector3 | null {
@@ -7398,12 +8116,24 @@ export class IsoCatsGame {
     }
     this.updateVisuals(now, deltaMs)
     this.updatePredatorRaidCameraFocus(now, deltaMs, snapshot)
-    this.audio.updateListener(this.cameraFocus, this.cameraZoom, this.viewport.clientWidth / Math.max(this.viewport.clientHeight, 1))
+    this.audio.updateListener(this.cameraFocus, {
+      zoom: this.cameraZoom,
+      minZoom: this.minimumCameraZoom,
+      maxZoom: Math.max(this.minimumCameraZoom, MAX_CAMERA_ZOOM),
+      aspect: this.viewport.clientWidth / Math.max(this.viewport.clientHeight, 1),
+    })
     this.audio.updateAmbient(snapshot)
-    this.audio.playCues(this.simulation.drainSoundCues())
+    this.audio.playCues(this.simulation.drainSoundCues(), this.selectedCatId)
+    this.syncStormAlert(snapshot)
     this.updateHighlights()
-    this.refreshHud()
-    this.refreshUi()
+    this.refreshCameraReadouts()
+    // Panels are rebuilt from simulation state a few times a second, not every frame, and never
+    // while the player is mid-click on them.
+    if (!this.uiPointerHeld && now - this.lastPanelRefreshAt >= UI_REFRESH_INTERVAL_MS) {
+      this.lastPanelRefreshAt = now
+      this.refreshHud()
+      this.refreshUi()
+    }
     this.renderToast(now)
     this.renderEventAlerts(now)
     this.renderBirthNamingPrompts(snapshot)
@@ -7411,9 +8141,25 @@ export class IsoCatsGame {
     this.renderer.render(this.scene, this.camera)
   }
 
+  /** The storm's own sting: one when it breaks, a softer one when it clears. */
+  private syncStormAlert(snapshot: SimulationSnapshot): void {
+    const stormActive = snapshot.activeWorldEvents.some((event) => event.kind === 'thunderstorm')
+    if (this.stormWasActive !== null && stormActive !== this.stormWasActive) {
+      this.audio.playAlert(stormActive ? 'storm' : 'storm-clear')
+    }
+    this.stormWasActive = stormActive
+  }
+
   private consumeMajorEvents(now: number): void {
     const drainedEvents = this.simulation.drainMajorEvents()
     let sawPredatorAlert = false
+
+    // Important events are what the player should hear. Several can land in one frame (a raid,
+    // an injury, a death); the most urgent one gets the sting and the mixer drops the rest.
+    const loudest = [...drainedEvents].sort((a, b) => ALERT_TONE_RANK[b.tone] - ALERT_TONE_RANK[a.tone])[0]
+    if (loudest) {
+      this.audio.playAlert(resolveAlertSting(loudest.kind, loudest.tone))
+    }
 
     for (const event of drainedEvents) {
       const duration = event.tone === 'critical' ? 9000 : event.tone === 'warning' ? 7200 : 5600
@@ -7438,22 +8184,29 @@ export class IsoCatsGame {
   private renderEventAlerts(now: number): void {
     this.eventAlerts = this.eventAlerts.filter((alert) => alert.expiresAt > now)
     if (this.eventAlerts.length === 0) {
-      this.eventAlertsHost.innerHTML = ''
+      this.setMarkup(this.eventAlertsHost, '')
       return
     }
 
-    this.eventAlertsHost.innerHTML = this.eventAlerts
-      .slice(-3)
+    // A decision card owns the centre of the screen. While one is open, show a single compact
+    // alert above it and drop the alert that merely repeats the card's own headline.
+    const decisionOpen = this.hasBlockingDecisionOverlay()
+    const visibleAlerts = decisionOpen
+      ? this.eventAlerts.filter((alert) => alert.kind !== 'joining' && alert.kind !== 'birth').slice(-1)
+      : this.eventAlerts.slice(-3)
+    this.eventAlertsHost.classList.toggle('is-compact', decisionOpen)
+    const alertMarkup = visibleAlerts
       .map(
         (alert) => `
           <article class="event-alert" data-tone="${alert.tone}" data-kind="${alert.kind}">
             <div class="eyebrow">${alert.kind}</div>
-            <strong>${alert.title}</strong>
-            <p>${alert.message}</p>
+            <strong>${escapeHtml(alert.title)}</strong>
+            <p>${escapeHtml(alert.message)}</p>
           </article>
         `,
       )
       .join('')
+    this.setMarkup(this.eventAlertsHost, alertMarkup)
   }
 
   private renderBirthNamingPrompts(snapshot: SimulationSnapshot): void {
@@ -7563,7 +8316,7 @@ export class IsoCatsGame {
     if (!event) {
       if (this.newcomerDecisionMarkup !== '') {
         this.newcomerDecisionMarkup = ''
-        this.newcomerDecisionHost.innerHTML = ''
+        this.setMarkup(this.newcomerDecisionHost, '')
         this.syncPauseMenu()
       }
       return
@@ -7603,7 +8356,7 @@ export class IsoCatsGame {
 
     if (this.newcomerDecisionMarkup !== markup) {
       this.newcomerDecisionMarkup = markup
-      this.newcomerDecisionHost.innerHTML = markup
+      this.setMarkup(this.newcomerDecisionHost, markup)
       this.syncPauseMenu()
     }
   }
@@ -7690,9 +8443,13 @@ export class IsoCatsGame {
     const twilightStrength = Math.max(dawnStrength, duskStrength)
     const stormBlend = MathUtils.clamp(this.thunderstormIntensity, 0, 1)
     const lightning = MathUtils.clamp(this.thunderstormLightningStrength, 0, 1)
-    const ambientIntensity = 0.34 + dayStrength * 0.92 + twilightStrength * 0.12 + nightStrength * 0.22
+    // Daylight colour arrives before the sun is high and lingers after it dips, so dawn and dusk
+    // are tinted rather than black. Night keeps a strong cool fill: it should read as moonlit, and
+    // cats, prey and selection rings must stay legible at every hour.
+    const daylightBlend = MathUtils.smoothstep(sunHeight, -0.2, 0.34)
+    const ambientIntensity = MathUtils.lerp(1.02, 1.26, daylightBlend) + twilightStrength * 0.1
     const sunIntensity = dayStrength * 2.15 + dawnStrength * 0.72 + duskStrength * 0.64
-    const moonIntensity = nightStrength * 0.76 + twilightStrength * 0.08
+    const moonIntensity = nightStrength * 1.15 + twilightStrength * 0.16
 
     this.skyColor.copy(NIGHT_SKY_COLOR).lerp(DAY_SKY_COLOR, dayStrength)
     this.skyColor.lerp(DAWN_SKY_COLOR, dawnStrength * 0.82)
@@ -7700,12 +8457,17 @@ export class IsoCatsGame {
     this.skyColor.lerp(THUNDERSTORM_SKY_COLOR, stormBlend * 0.78)
     this.skyColor.lerp(LIGHTNING_FLASH_COLOR, lightning * 0.18)
 
-    this.ambientLight.color.copy(NIGHT_AMBIENT_COLOR).lerp(DAY_AMBIENT_COLOR, dayStrength)
+    this.ambientLight.color.copy(NIGHT_AMBIENT_COLOR).lerp(DAY_AMBIENT_COLOR, daylightBlend)
     this.ambientLight.color.lerp(DAWN_LIGHT_COLOR, dawnStrength * 0.18)
     this.ambientLight.color.lerp(DUSK_LIGHT_COLOR, duskStrength * 0.16)
     this.ambientLight.color.lerp(THUNDERSTORM_AMBIENT_COLOR, stormBlend * 0.66)
     this.ambientLight.color.lerp(LIGHTNING_FLASH_COLOR, lightning * 0.2)
     this.ambientLight.intensity = ambientIntensity * MathUtils.lerp(1, 0.62, stormBlend) + lightning * 0.4
+
+    // Sky light from above, bounced ground light from below: gives dens and cliffs readable form
+    // in their own shade instead of one flat grey.
+    this.skyFill.color.copy(NIGHT_AMBIENT_COLOR).lerp(this.skyColor, daylightBlend * 0.5).lerp(LIGHTNING_FLASH_COLOR, 0.25)
+    this.skyFill.intensity = (MathUtils.lerp(0.62, 0.95, daylightBlend) + twilightStrength * 0.35) * MathUtils.lerp(1, 0.6, stormBlend)
 
     this.sunLight.color.copy(DAYLIGHT_COLOR)
     this.sunLight.color.lerp(DAWN_LIGHT_COLOR, dawnStrength * 0.92)
@@ -7716,7 +8478,8 @@ export class IsoCatsGame {
     this.sunLight.castShadow = this.sunLight.intensity > 0.08
     this.sunLight.position.set(
       Math.cos(solarAngle) * SUN_ORBIT_RADIUS,
-      6 + sunHeight * 24,
+      // Never quite on the horizon: ground lit edge-on goes black and its shadows swallow the camp.
+      11 + sunHeight * 19,
       Math.sin(solarAngle * 0.55 + 0.35) * 15,
     )
 
@@ -7737,7 +8500,7 @@ export class IsoCatsGame {
     this.lightningLight.intensity = lightning * (0.8 + stormBlend * 1.6)
     this.lightningLight.position.set(this.cameraFocus.x - 8, 24 + stormBlend * 8, this.cameraFocus.z + 12)
 
-    this.waterMaterial.color.copy(NIGHT_WATER_COLOR).lerp(DAY_WATER_COLOR, dayStrength)
+    this.waterMaterial.color.copy(NIGHT_WATER_COLOR).lerp(DAY_WATER_COLOR, daylightBlend)
     this.waterMaterial.color.lerp(TWILIGHT_WATER_COLOR, twilightStrength * 0.34)
     this.waterMaterial.color.lerp(THUNDERSTORM_WATER_COLOR, stormBlend * 0.74)
     this.waterMaterial.color.lerp(LIGHTNING_FLASH_COLOR, lightning * 0.06)
@@ -7784,13 +8547,16 @@ export class IsoCatsGame {
 
     this.panCamera(horizontalPan, verticalPan)
 
-    if (this.keyState.has('-')) {
-      this.cameraZoom = MathUtils.clamp(this.cameraZoom * 0.992, this.getMinimumCameraZoom(), MAX_CAMERA_ZOOM)
-      this.handleResize()
+    // Frame-rate independent: the same key hold zooms the same amount at 30 or 144 fps.
+    const zoomStep = Math.pow(1.6, deltaMs / 1000)
+    if (this.keyState.has('-') || this.keyState.has('_')) {
+      this.cameraZoom = MathUtils.clamp(this.cameraZoom / zoomStep, this.getMinimumCameraZoom(), MAX_CAMERA_ZOOM)
     }
     if (this.keyState.has('=') || this.keyState.has('+')) {
-      this.cameraZoom = MathUtils.clamp(this.cameraZoom * 1.008, this.getMinimumCameraZoom(), MAX_CAMERA_ZOOM)
-      this.handleResize()
+      this.cameraZoom = MathUtils.clamp(this.cameraZoom * zoomStep, this.getMinimumCameraZoom(), MAX_CAMERA_ZOOM)
+    }
+    if (this.keyState.size === 0) {
+      return
     }
     this.updateCameraTransform()
   }
@@ -7818,6 +8584,8 @@ export class IsoCatsGame {
     this.syncFallenMarkerVisuals(snapshot.fallenMarkers)
     this.updatePredatorRaidVisual(foxRaidEvent, now, deltaMs)
     this.updatePredatorRaidOverlay(foxRaidEvent, now)
+    this.cliffWalls?.update(this.cameraYaw, deltaSeconds)
+    const sleepersByNest = this.getSleepersByNest(snapshot.cats)
 
     for (const object of snapshot.objects) {
       const visual = this.objectVisuals.get(object.id)
@@ -7832,6 +8600,7 @@ export class IsoCatsGame {
       } else if (object.kind === 'herb-patch') {
         this.updateHerbPatchVisual(object, visual)
       }
+      this.updateDenShelter(object, visual, snapshot.cats, deltaSeconds)
 
       visual.highlight.renderOrder += 1
     }
@@ -7859,7 +8628,8 @@ export class IsoCatsGame {
         continue
       }
       applyDynamicCatAppearance(cat, visual)
-      visual.root.position.set(cat.position.x, cat.position.y, cat.position.z)
+      this.updateNestShift(cat, visual, sleepersByNest, deltaSeconds)
+      visual.root.position.set(cat.position.x + visual.nestShift.x, cat.position.y + visual.nestShift.y, cat.position.z + visual.nestShift.z)
       const visualScale = cat.role === 'kit' || cat.lifecycle.lifeStage === 'kit' ? 0.58 : cat.role === 'apprentice' || cat.lifecycle.lifeStage === 'apprentice' ? 0.82 : 1
       visual.root.scale.setScalar(visualScale)
       const action = cat.currentAction
@@ -7884,6 +8654,18 @@ export class IsoCatsGame {
               biteScale: 0.1,
               tailLash: foxRaidPouncing ? 0.28 : 0.22,
             }
+          : foxRaidKind === 'rat-attack'
+            ? {
+                // Fast swats at the ground rather than heavy blows.
+                cycleRate: foxRaidPouncing ? 0.86 : foxRaidCircling ? 0.7 : 0.58,
+                phaseOffset: 1.3,
+                scratchReach: 0.22,
+                scratchLift: 0.14,
+                scratchReset: 0.08,
+                biteOffset: Math.PI * 0.22,
+                biteScale: 0.12,
+                tailLash: foxRaidPouncing ? 0.3 : 0.24,
+              }
           : foxRaidKind === 'badger-raid'
             ? {
                 cycleRate: foxRaidPouncing ? 0.56 : foxRaidCircling ? 0.36 : 0.31,
@@ -7953,7 +8735,10 @@ export class IsoCatsGame {
       const dirtCoverPull = makingDirt ? Math.max(0, -dirtCoverScrape) * dirtCoverWindow : 0
       const dirtCrouch = makingDirt ? Math.max(dirtSettleIn * (1 - dirtSettleOut * 0.08), dirtCoverWindow * 1.18) : 0
       const dirtSway = makingDirt ? dirtCoverScrape * (0.05 + dirtCoverWindow * 0.06) : 0
-      const hunting = HUNTING_ACTIONS.has(action?.actionId ?? '')
+      const hunting = isHuntingAction(action)
+      const huntProfile = action ? this.content.prey.landHuntProfiles[action.actionId] : undefined
+      const huntPreyKind = huntProfile?.preyKind ?? (action ? this.huntPreyKinds.get(action.actionId) : undefined)
+      const huntPose = huntPreyKind ? HUNT_POSES[huntPreyKind] : null
       const watchfulAction = WATCHFUL_TAIL_ACTIONS.has(action?.actionId ?? '')
       const socialAction = action?.category === 'social'
       const huntStage = action?.huntState?.stage ?? null
@@ -7994,14 +8779,14 @@ export class IsoCatsGame {
                   ? 0.45 + sleepStretch * 2.2 + sleepTurn * 1.4
                   : 1.1
       visual.gaitPhase += deltaSeconds * gaitRate
-      const landPounceDuration = action?.actionId === 'pursue-vole' ? 500 : 520
+      const landPounceDuration = huntProfile?.pounceDurationMs ?? DEFAULT_POUNCE_DURATION_MS
       const pounceProgress =
         pouncing && action
           ? practicePouncing
             ? ((action.elapsedMs % landPounceDuration) + landPounceDuration) % landPounceDuration / landPounceDuration
             : Math.min(1, (action.huntState?.stageElapsedMs ?? action.elapsedMs) / Math.max(action.huntState ? landPounceDuration : action.durationMs, 1))
           : 0
-      const pounceArc = pouncing ? Math.sin(pounceProgress * Math.PI) : 0
+      const pounceArc = pouncing ? Math.sin(pounceProgress * Math.PI) * (huntPose?.leap ?? 1) : 0
       const foxRaidPounceProgress = foxRaidPouncing ? Math.min(1, (foxRaidParticipant?.phaseElapsedMs ?? 0) / FOX_RAID_RENDER_POUNCE_DURATION_MS) : 0
       const foxRaidRecoverProgress = foxRaidRecovering ? Math.min(1, (foxRaidParticipant?.phaseElapsedMs ?? 0) / FOX_RAID_RENDER_RECOVER_DURATION_MS) : 0
       const lungeArc = Math.max(pounceArc, foxRaidPouncing ? Math.sin(foxRaidPounceProgress * Math.PI) : 0)
@@ -8051,10 +8836,10 @@ export class IsoCatsGame {
               ? predatorFightBite * (predatorFightProfile.biteScale * 0.75)
             : 0
       const predatorFightTailLash = foxRaidEngagedAttacker ? Math.sin(predatorFightCycle * 1.1) * predatorFightProfile.tailLash : 0
-      const coilDuration = action?.actionId === 'pursue-vole' ? 360 : 420
+      const coilDuration = huntProfile?.coilDurationMs ?? DEFAULT_COIL_DURATION_MS
       const coilProgress = coiling && action?.huntState ? Math.min(1, action.huntState.stageElapsedMs / coilDuration) : 0
       const coilCompression = coiling ? Math.sin(coilProgress * Math.PI * 0.5) : 0
-      const huntCrouch = hunting
+      const huntCrouch = (hunting
         ? coiling
           ? 0.34 + coilCompression * 0.12
           : stalking
@@ -8066,7 +8851,7 @@ export class IsoCatsGame {
                 : locomoting
                   ? 0.12
                   : 0.18
-        : 0
+        : 0) * (huntPose?.crouch ?? 1)
       const fightCrouch = foxRaidActive
         ? foxRaidCaught
           ? 0.38
@@ -8574,13 +9359,22 @@ export class IsoCatsGame {
         (cat) =>
           cat.currentAction?.targetType === 'prey' &&
           cat.currentAction.targetId === prey.id &&
-          ACTIVE_PREY_HUNT_ACTIONS.has(cat.currentAction.actionId),
+          cat.currentAction.category === 'prey',
       ) || startled || escaping
       const desiredFacing = movementDistance > 0.002 ? Math.atan2(movementX, movementZ) : visual.facing
       visual.facing = this.stepTowardAngle(visual.facing, desiredFacing, deltaSeconds * (fleeing ? 10.5 : 6.2))
       visual.gaitPhase += deltaSeconds * (startled ? 2.2 : movementDistance > 0.002 ? Math.max(7, movementDistance * 34 + (fleeing ? 4 : 0)) : stalked ? 1.6 : 1.1)
 
-      if (prey.kind === 'fish') {
+      if (visual.rat) {
+        // Rats hold their ground, rear up to glare, then bolt flat out along the floor.
+        const running = escaping || fleeing
+        const effort = running ? 1 : movementDistance > 0.002 ? 0.55 : 0
+        const startle = startled ? Math.sin(Math.min(1, prey.reaction.elapsedMs / 240) * Math.PI) : 0
+        const wary = effort === 0 && !stalked ? MathUtils.clamp((Math.sin(now * 0.0009 + prey.motionSeed * 5) - 0.62) * 3, 0, 1) : 0
+        visual.root.position.set(prey.position.x, baseY + startle * 0.05, prey.position.z)
+        visual.root.rotation.y = visual.facing
+        poseRat(visual.rat, visual.gaitPhase * (running ? 1.9 : 1.3), effort, Math.max(startle * 0.8, wary * 0.7), stalked ? 1 : 0, now, prey.motionSeed)
+      } else if (prey.kind === 'fish') {
         const swimWave = Math.sin(visual.gaitPhase * 1.1)
         const tailWave = Math.sin(visual.gaitPhase * 2.4)
         const splashPulse = 0.45 + Math.abs(Math.sin(visual.gaitPhase * 1.5)) * 0.55
@@ -9073,7 +9867,7 @@ export class IsoCatsGame {
       }
     }
 
-    if (HUNTING_ACTIONS.has(actionId) || cat.currentAction?.category === 'prey') {
+    if (isHuntingAction(cat.currentAction)) {
       return {
         basePitch: -0.4,
         baseYaw: gaitWave * 0.04,
@@ -9254,6 +10048,49 @@ export class IsoCatsGame {
     }
   }
 
+  /** Cats asleep in each nest, in a stable order so nobody swaps places when another cat turns in. */
+  private getSleepersByNest(cats: readonly CatState[]): Map<string, string[]> {
+    const sleepers = new Map<string, string[]>()
+    for (const cat of cats) {
+      const action = cat.currentAction
+      if (cat.lifeState !== 'living' || action?.actionId !== 'sleep-in-nest' || action.phase !== 'acting' || !action.targetId) {
+        continue
+      }
+      const nest = sleepers.get(action.targetId)
+      if (nest) {
+        nest.push(cat.id)
+      } else {
+        sleepers.set(action.targetId, [cat.id])
+      }
+    }
+    return sleepers
+  }
+
+  /**
+   * Nests are solid to the simulation, so a sleeper is parked at the rim. Draw them curled on the
+   * moss instead, sharing the space when the den is full.
+   */
+  private updateNestShift(cat: CatState, visual: CatVisual, sleepersByNest: ReadonlyMap<string, string[]>, deltaSeconds: number): void {
+    const nestId = cat.currentAction?.targetId ?? ''
+    const sleepers = sleepersByNest.get(nestId)
+    const slot = sleepers?.indexOf(cat.id) ?? -1
+    const nest = slot >= 0 ? this.objectVisuals.get(nestId) : undefined
+    let targetX = 0
+    let targetY = 0
+    let targetZ = 0
+    if (nest && sleepers) {
+      const angle = (slot / sleepers.length) * Math.PI * 2 + 0.6
+      const spread = sleepers.length === 1 ? 0 : 0.72
+      targetX = nest.root.position.x + Math.sin(angle) * spread - cat.position.x
+      targetY = nest.root.position.y + 0.06 - cat.position.y
+      targetZ = nest.root.position.z + Math.cos(angle) * spread - cat.position.z
+    }
+    const blend = 1 - Math.exp(-deltaSeconds * 3.4)
+    visual.nestShift.x = MathUtils.lerp(visual.nestShift.x, targetX, blend)
+    visual.nestShift.y = MathUtils.lerp(visual.nestShift.y, targetY, blend)
+    visual.nestShift.z = MathUtils.lerp(visual.nestShift.z, targetZ, blend)
+  }
+
   private updateHighlights(): void {
     const selectedCatId = this.selectedCatId
     const inspectedTarget = this.inspectedTarget
@@ -9294,8 +10131,9 @@ export class IsoCatsGame {
       material.opacity = Math.max(actionableOpacity, inspectedOpacity)
     }
 
-    if (this.predatorRaidVisual) {
-      const material = this.predatorRaidVisual.highlight.material as MeshStandardMaterial
+    const raidHighlight = (this.predatorRaidVisual ?? this.ratPackVisual)?.highlight
+    if (raidHighlight) {
+      const material = raidHighlight.material as MeshStandardMaterial
       const inspectedOpacity = inspectedTarget?.type === 'predator' && inspectedTarget.id === this.predatorRaidVisualEventId ? 0.88 : 0
       material.color.set(0xf0d189)
       material.opacity = inspectedOpacity
@@ -9384,20 +10222,34 @@ export class IsoCatsGame {
     const actorLabel = this.selectedCatId ? this.simulation.getCat(this.selectedCatId)?.name ?? 'None' : 'None'
     const inspectedLabel = inspectedTarget?.label ?? 'None'
     this.timeLabel.textContent = this.formatTime(snapshot.timeOfDay)
+    this.seasonLabel.textContent = `${SEASON_LABELS[snapshot.currentSeason] ?? 'Newleaf'} · Moon ${Math.max(1, Math.floor(snapshot.currentMoon ?? 1))}`
     this.stockLabel.textContent = activeEvent ? `${formatCampStores(snapshot.resources)} • Event: ${activeEvent.label}` : formatCampStores(snapshot.resources)
     this.speedLabel.textContent = this.userPaused ? PAUSED_SPEED_LABEL : SIMULATION_SPEED_LABELS[snapshot.simulationSpeedMultiplier]
     this.selectionLabel.textContent = `Actor: ${actorLabel} · Inspecting: ${inspectedLabel}`
-    this.compassNeedle.style.setProperty('--compass-heading', `${((Math.PI / 2 - this.cameraYaw) * 180) / Math.PI}deg`)
-    this.compassLabel.textContent = `Up: ${this.formatCompassHeadingLabel()}`
-    this.zoomLabel.textContent = `Zoom ${Math.round(this.cameraZoom * 100)}%`
-    this.campOverviewAuthority.innerHTML = this.renderCampAuthorityOverview(authoritySummary, medicineSummary)
-    this.campOverviewMedicine.innerHTML = this.renderCampMedicineOverview(medicineSummary)
-    this.campOverviewHardship.innerHTML = this.renderCampHardshipOverview(conditionSummary, seasonalRisk, medicineSummary)
-    this.campOverviewResources.innerHTML = this.renderCampResourceOverview(snapshot, herbInventory, conditionSummary)
-    this.campOverviewUrgent.innerHTML = this.renderCampUrgentCareOverview(urgentCare)
-    this.fpsRow.hidden = !this.showFpsCounter
-    this.fpsLabel.textContent = this.formatFpsLabel()
+    this.refreshCameraReadouts()
+    this.setMarkup(this.campOverviewAuthority, this.renderCampAuthorityOverview(authoritySummary, medicineSummary))
+    this.setMarkup(this.campOverviewMedicine, this.renderCampMedicineOverview(medicineSummary))
+    this.setMarkup(this.campOverviewHardship, this.renderCampHardshipOverview(conditionSummary, seasonalRisk, medicineSummary))
+    this.setMarkup(this.campOverviewResources, this.renderCampResourceOverview(snapshot, herbInventory, conditionSummary))
+    this.setMarkup(this.campOverviewUrgent, this.renderCampUrgentCareOverview(urgentCare))
     this.syncAudioStatus()
+  }
+
+  private refreshCameraReadouts(): void {
+    this.compassNeedle.style.setProperty('--compass-heading', `${((this.getNorthScreenRotation() * 180) / Math.PI).toFixed(1)}deg`)
+    const compassText = `Up: ${this.formatCompassHeadingLabel()}`
+    if (this.compassLabel.textContent !== compassText) {
+      this.compassLabel.textContent = compassText
+    }
+    // Shown relative to the widest view this territory allows, so 1.0x always means "whole territory".
+    const zoomText = `Zoom ${(this.cameraZoom / Math.max(this.minimumCameraZoom, 0.0001)).toFixed(1)}x`
+    if (this.zoomLabel.textContent !== zoomText) {
+      this.zoomLabel.textContent = zoomText
+    }
+    this.fpsRow.hidden = !this.showFpsCounter
+    if (this.showFpsCounter) {
+      this.fpsLabel.textContent = this.formatFpsLabel()
+    }
   }
 
   private renderCampAuthorityOverview(authoritySummary: ClanAuthoritySummary, medicineSummary: MedicineAuthoritySummary): string {
@@ -9623,10 +10475,12 @@ export class IsoCatsGame {
     const settings = this.audio.getSettings()
     this.audioMasterInput.value = `${Math.round(settings.masterVolume * 100)}`
     this.audioAmbientInput.value = `${Math.round(settings.ambientVolume * 100)}`
-    this.audioEffectsInput.value = `${Math.round(settings.effectsVolume * 100)}`
+    this.audioEffectsInput.value = `${Math.round(settings.lifeVolume * 100)}`
+    this.audioAlertsInput.value = `${Math.round(settings.alertsVolume * 100)}`
     this.audioMasterValue.textContent = `${Math.round(settings.masterVolume * 100)}%`
     this.audioAmbientValue.textContent = `${Math.round(settings.ambientVolume * 100)}%`
-    this.audioEffectsValue.textContent = `${Math.round(settings.effectsVolume * 100)}%`
+    this.audioEffectsValue.textContent = `${Math.round(settings.lifeVolume * 100)}%`
+    this.audioAlertsValue.textContent = `${Math.round(settings.alertsVolume * 100)}%`
     this.audioMuteButton.textContent = settings.muted ? 'Unmute sound' : 'Mute sound'
     this.audioMuteButton.classList.toggle('is-muted', settings.muted)
     this.syncAudioStatus()
@@ -9643,7 +10497,17 @@ export class IsoCatsGame {
   }
 
   private renderCatStrip(cats: CatState[]): void {
-    this.catStrip.innerHTML = cats
+    // Big clans (16-18 cats) do not fit one readable row: shrink a little, then wrap to a second
+    // row before the names become unreadable. Scrolling is only the last resort.
+    const availableWidth = Math.max(240, this.viewport.clientWidth - 64)
+    const slotWidth = 92
+    const singleRowZoom = availableWidth / Math.max(1, cats.length * slotWidth)
+    const rows = singleRowZoom >= 0.74 ? 1 : 2
+    const columns = Math.max(1, Math.ceil(cats.length / rows))
+    const portraitZoom = MathUtils.clamp(availableWidth / (columns * slotWidth), 0.5, rows === 1 ? 1 : 0.74)
+    this.catStrip.style.setProperty('--portrait-zoom', portraitZoom.toFixed(3))
+    this.catStrip.style.setProperty('--portrait-columns', String(columns))
+    const markup = sortCatsByRank(cats)
       .map((cat) => {
         const furColor = new Color(cat.appearance.meshColor).getStyle()
         const accentColor = new Color(cat.appearance.accentColor).getStyle()
@@ -9662,7 +10526,7 @@ export class IsoCatsGame {
             type="button"
             class="cat-portrait${selectedClass}${unavailableClass}"
             data-select-cat-strip="${cat.id}"
-            title="${cat.name}: ${currentLabel}"
+            title="${escapeHtml(`${cat.name}, ${cat.role.replace('-', ' ')}: ${currentLabel}`)}"
             style="--portrait-fur:${furColor}; --portrait-accent:${accentColor}; --portrait-muzzle:${muzzleColor}; --portrait-marking:${markingColor}; --portrait-eye:${eyeColor};"
           >
             <span class="cat-portrait-frame">
@@ -9681,11 +10545,12 @@ export class IsoCatsGame {
               </span>
               ${statusBadges}
             </span>
-            <span class="cat-portrait-name">${cat.name}</span>
+            <span class="cat-portrait-name">${escapeHtml(cat.name)}</span>
           </button>
         `
       })
       .join('')
+    this.setMarkup(this.catStrip, markup)
   }
 
   private refreshUi(): void {
@@ -9715,18 +10580,17 @@ export class IsoCatsGame {
             ? `Browse ${snapshot.notificationHistory.length} saved ${this.content.clanName} alerts. History persists across reloads until cleared.`
             : `Showing ${filteredHistory.length} of ${snapshot.notificationHistory.length} saved ${this.content.clanName} alerts. History persists across reloads until cleared.`
           : `Major ${this.content.clanName} alerts are saved on this browser until you clear them.`
-      this.panelBody.innerHTML = this.renderNotificationHistory(snapshot, filteredHistory)
-      this.attachHistoryListeners()
+      this.setMarkup(this.panelBody, this.renderNotificationHistory(snapshot, filteredHistory))
       return
     }
 
     if (!inspectedTarget) {
-      this.panelMode.textContent = 'Autonomous overview'
+      this.panelMode.textContent = 'The Clan at a glance'
       this.panelTitle.textContent = 'Select a cat'
       this.panelSummary.textContent = 'Left-click cats and camp targets to select them. Select a cat when you want to direct actions with right-click.'
-      this.panelBody.innerHTML = `
+      this.setMarkup(this.panelBody, `
         <div class="overview-grid">
-          ${snapshot.cats
+          ${sortCatsByRank(snapshot.cats)
             .map(
               (cat) => `
                 <button type="button" class="roster-card" data-select-cat="${cat.id}">
@@ -9738,14 +10602,9 @@ export class IsoCatsGame {
             )
             .join('')}
         </div>
-      `
-      for (const button of Array.from(this.panelBody.querySelectorAll<HTMLButtonElement>('[data-select-cat]'))) {
-        button.addEventListener('click', () => {
-          this.selectCat(button.dataset.selectCat ?? null, true)
-        })
-      }
-      this.queueBlock.innerHTML = '<p class="muted">Select a cat to inspect or direct them.</p>'
-      this.selfActionsBlock.innerHTML = '<p class="muted">Self-actions appear here when a cat is selected.</p>'
+      `)
+      this.setMarkup(this.queueBlock, '<p class="muted">Select a cat to inspect or direct them.</p>')
+      this.setMarkup(this.selfActionsBlock, '<p class="muted">Self-actions appear here when a cat is selected.</p>')
       this.queueCount.textContent = '0 / 3 queued'
       this.clearQueueButton.disabled = true
       return
@@ -9755,10 +10614,9 @@ export class IsoCatsGame {
       this.panelMode.textContent = `${inspectedTarget.kindLabel} details`
       this.panelTitle.textContent = inspectedTarget.label
       this.panelSummary.textContent = inspectedTarget.description
-      this.panelBody.innerHTML = this.renderInspectionTargetDetails(inspectedTarget, snapshot)
-      this.attachRelationshipSelectionListeners()
-      this.queueBlock.innerHTML = '<p class="muted">Select a cat to direct actions toward the inspected target.</p>'
-      this.selfActionsBlock.innerHTML = '<p class="muted">Quick self actions appear when a cat is being inspected.</p>'
+      this.setMarkup(this.panelBody, this.renderInspectionTargetDetails(inspectedTarget, snapshot))
+      this.setMarkup(this.queueBlock, '<p class="muted">Select a cat to direct actions toward the inspected target.</p>')
+      this.setMarkup(this.selfActionsBlock, '<p class="muted">Quick self actions appear when a cat is being inspected.</p>')
       this.queueCount.textContent = '0 / 3 queued'
       this.clearQueueButton.disabled = true
       return
@@ -9770,12 +10628,9 @@ export class IsoCatsGame {
     this.panelSummary.textContent = `${displayCat.role.replace('-', ' ')} · ${deriveMood(displayCat)} · ${displayCat.recentThought}`
     this.clearQueueButton.disabled = displayCat.queue.length === 0
     this.queueCount.textContent = `${displayCat.queue.length} / 3 queued`
-    this.queueBlock.innerHTML = this.renderQueue(displayCat, snapshot)
-    this.attachQueueListeners(displayCat.id)
-    this.selfActionsBlock.innerHTML = this.renderSelfActions(displayCat.id)
-    this.attachSelfActionListeners(displayCat.id)
-    this.panelBody.innerHTML = this.renderTab(displayCat, snapshot.cats)
-    this.attachRelationshipSelectionListeners()
+    this.setMarkup(this.queueBlock, this.renderQueue(displayCat, snapshot))
+    this.setMarkup(this.selfActionsBlock, this.renderSelfActions(displayCat.id))
+    this.setMarkup(this.panelBody, this.renderTab(displayCat, snapshot.cats))
   }
 
   private renderInspectionTargetDetails(target: ResolvedInspectionTarget, snapshot: SimulationSnapshot): string {
@@ -10006,7 +10861,7 @@ export class IsoCatsGame {
           ? 'Dragged into the predator attack.'
           : targeted
             ? 'Marked by the predator right now.'
-            : 'Holding the line with the rest of RiverClan.'
+            : `Holding the line with the rest of ${this.content.clanName}.`
 
         return `
           <button type="button" class="roster-card predator-defender-card${toneClassSuffix(tone)}" data-select-cat="${cat.id}">
@@ -10179,6 +11034,17 @@ export class IsoCatsGame {
                 prey.available &&
                 Math.hypot(prey.position.x - object.position.x, prey.position.z - object.position.z) <= Math.max(6, object.radius + 2.4),
             ).length
+            // Only RiverClan-style waters hold fish; elsewhere water is for drinking, not fishing.
+            if (!snapshot.prey.some((prey) => prey.kind === 'fish')) {
+              return [
+                {
+                  title: 'Drinking water',
+                  rows: [['Use', 'Drinking and cooling off']],
+                  note: `No fish live in ${this.content.clanName}'s waters; cats come here to drink.`,
+                },
+              ]
+            }
+
             return [
               {
                 title: 'Fishing context',
@@ -10458,7 +11324,7 @@ export class IsoCatsGame {
           target,
           label: event.label,
           description: this.content.text.describePredatorRaid(event),
-          kindLabel: formatTargetKindLabel(event.kind.replace('-raid', '')),
+          kindLabel: event.kind === 'rat-attack' ? 'Rat Pack' : formatTargetKindLabel(event.kind.replace('-raid', '')),
           event,
         }
       }
@@ -10613,7 +11479,7 @@ export class IsoCatsGame {
                     <p>${action.summary}</p>
                     ${this.renderQueuePreview(cat, action, snapshot)}
                   </div>
-                  <button type="button" class="queue-remove" data-remove-action="${action.id}">Remove</button>
+                  <button type="button" class="queue-remove" data-remove-action="${action.id}" data-queue-cat-id="${cat.id}">Remove</button>
                 </div>
               `,
             )
@@ -10656,7 +11522,7 @@ export class IsoCatsGame {
     return actions
       .map(
         (action, index) => `
-          <button type="button" class="quick-action" data-self-index="${index}">
+          <button type="button" class="quick-action" data-self-index="${index}" data-self-action-id="${action.actionId}" data-self-cat-id="${catId}">
             <strong>${action.label}</strong>
             <span>${action.summary}</span>
           </button>
@@ -10885,39 +11751,6 @@ export class IsoCatsGame {
     })
   }
 
-  private attachHistoryListeners(): void {
-    for (const button of Array.from(this.panelBody.querySelectorAll<HTMLButtonElement>('[data-history-kind-filter]'))) {
-      button.addEventListener('click', () => {
-        const nextFilter = button.dataset.historyKindFilter as NotificationHistoryKindFilter | undefined
-        if (!nextFilter || nextFilter === this.historyKindFilter) {
-          return
-        }
-
-        this.historyKindFilter = nextFilter
-        this.refreshUi()
-      })
-    }
-
-    for (const button of Array.from(this.panelBody.querySelectorAll<HTMLButtonElement>('[data-history-tone-filter]'))) {
-      button.addEventListener('click', () => {
-        const nextFilter = button.dataset.historyToneFilter as NotificationHistoryToneFilter | undefined
-        if (!nextFilter || nextFilter === this.historyToneFilter) {
-          return
-        }
-
-        this.historyToneFilter = nextFilter
-        this.refreshUi()
-      })
-    }
-
-    const clearHistoryButton = this.panelBody.querySelector<HTMLButtonElement>('[data-clear-history]')
-    clearHistoryButton?.addEventListener('click', () => {
-      this.simulation.clearNotificationHistory()
-      this.showToast('Saved notification history cleared.')
-      this.refreshUi()
-    })
-  }
-
   private renderNotificationHistoryEntry(entry: NotificationHistoryEntry, cats: CatState[]): string {
     const relatedCat = entry.catId ? cats.find((cat) => cat.id === entry.catId) : undefined
 
@@ -10928,7 +11761,7 @@ export class IsoCatsGame {
             <span class="notification-history-pill">${this.titleCase(entry.kind)}</span>
             <span class="notification-history-pill notification-history-pill-tone">${this.titleCase(entry.tone)}</span>
           </div>
-          <span class="notification-history-time">${this.formatTime(entry.recordedTimeOfDay)} · ${this.titleCase(entry.recordedSeason)}</span>
+          <span class="notification-history-time">${this.formatTime(entry.recordedTimeOfDay)} · ${SEASON_LABELS[entry.recordedSeason] ?? this.titleCase(entry.recordedSeason)}</span>
         </div>
         <strong>${entry.title}</strong>
         <p>${entry.message}</p>
@@ -11046,48 +11879,10 @@ export class IsoCatsGame {
     `
   }
 
-  private attachRelationshipSelectionListeners(): void {
-    for (const button of Array.from(this.panelBody.querySelectorAll<HTMLButtonElement>('[data-select-cat]'))) {
-      button.addEventListener('click', () => {
-        this.selectCat(button.dataset.selectCat ?? null, true)
-      })
-    }
-  }
-
-  private attachSelfActionListeners(catId: string): void {
-    const actions = this.simulation.getAvailableSelfActions(catId).slice(0, 5)
-    for (const button of Array.from(this.selfActionsBlock.querySelectorAll<HTMLButtonElement>('[data-self-index]'))) {
-      button.addEventListener('click', () => {
-        const index = Number(button.dataset.selfIndex)
-        const option = actions[index]
-        if (!option) {
-          return
-        }
-        const result = this.simulation.queuePlayerAction(catId, option)
-        this.showToast(result.message)
-        this.refreshUi()
-      })
-    }
-  }
-
-  private attachQueueListeners(catId: string): void {
-    for (const button of Array.from(this.queueBlock.querySelectorAll<HTMLButtonElement>('[data-remove-action]'))) {
-      button.addEventListener('click', () => {
-        const actionId = button.dataset.removeAction
-        if (!actionId) {
-          return
-        }
-        const result = this.simulation.removeQueuedAction(catId, actionId)
-        this.showToast(result.message)
-        this.refreshUi()
-      })
-    }
-  }
-
   private formatTime(hours: number): string {
     const wholeHours = Math.floor(hours)
     const minutes = Math.floor((hours - wholeHours) * 60)
-    const suffix = wholeHours >= 12 ? 'night' : wholeHours >= 6 ? 'day' : 'pre-dawn'
+    const suffix = wholeHours < 5 ? 'night' : wholeHours < 8 ? 'dawn' : wholeHours < 17 ? 'day' : wholeHours < 20 ? 'dusk' : 'night'
     return `${wholeHours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')} ${suffix}`
   }
 

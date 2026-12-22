@@ -16,7 +16,7 @@ const BIRTH_MAX_TENSION = 32
 export const isFullClanMember = (cat: CatState): boolean => cat.lifecycle.clanMembership === 'clanborn' || cat.lifecycle.clanMembership === 'full-member'
 
 export const isAdultParentCandidate = (cat: CatState): boolean =>
-  cat.lifeState === 'living' && cat.lifecycle.lifeStage === 'adult' && cat.role !== 'medicine-cat' && isFullClanMember(cat)
+  cat.lifeState === 'living' && cat.lifecycle.lifeStage === 'adult' && cat.role !== 'medicine-cat' && cat.role !== 'elder' && isFullClanMember(cat)
 
 export const hasActivePostpartumRecovery = (cat: CatState): boolean =>
   cat.sex === 'female' && cat.lifecycle.postpartumUntilMoon !== null && cat.lifecycle.postpartumUntilMoon > cat.lifecycle.moonAge

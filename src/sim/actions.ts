@@ -29,7 +29,7 @@ import { HERB_METADATA, getTotalHerbBundles } from '../data/herbs'
 import { applyNeedDelta, applyRelationshipDelta, averageRelationshipTension, clampMeter, getBirthPairEligibility } from './relationships'
 import { PREGNANCY_DURATION_MOONS } from './lifecycle'
 import { getClanWorldProvider } from '../world/clanWorldRegistry'
-import { getObjectInteractionRadius } from '../world/spatial'
+import { getObjectInteractionRadius, resolveMovablePoint } from '../world/spatial'
 
 interface ActionContext {
   cat: CatState
@@ -740,6 +740,10 @@ const QUARANTINE_SAFE_AUTONOMY_ACTIONS = new Set([
   'sleep-in-nest',
   'tidy-nest',
   'inspect-medicine-den',
+  // Isolation never means going without water, prey, or the dirtplace.
+  'drink-water',
+  'visit-fresh-kill',
+  'make-dirt',
 ])
 
 const hasCondition = (cat: CatState): boolean =>
@@ -948,6 +952,8 @@ const KIT_ALLOWED_ACTIONS = new Set([
   'check-on-clanmate',
 ])
 const APPRENTICE_BLOCKED_ACTIONS = new Set(['have-kits'])
+const ELDER_BLOCKED_ACTIONS = new Set(['have-kits', 'fish-from-bank', 'patrol-together', 'patrol-sweep-leg', 'spar', 'play-wrestle', 'practice-pounce', 'scent-mark'])
+const QUEEN_BLOCKED_ACTIONS = new Set(['fish-from-bank', 'patrol-together', 'patrol-sweep-leg', 'spar', 'scent-mark'])
 const SOCIAL_CONNECTION_AUTONOMY_ACTIONS = new Set([
   'friendly-groom',
   'share-tongues',
@@ -978,6 +984,17 @@ const isLifeStageActionAllowed = (cat: CatState, actionId: string): boolean => {
 
   if (cat.role === 'apprentice' || cat.lifecycle.lifeStage === 'apprentice') {
     return !APPRENTICE_BLOCKED_ACTIONS.has(actionId)
+  }
+
+  // Elders have retired from warrior duties: no hunting, patrols, or fighting practice.
+  // The Clan feeds them, and they keep to camp life.
+  if (cat.role === 'elder') {
+    return !ELDER_BLOCKED_ACTIONS.has(actionId) && getActionDefinition(actionId)?.category !== 'prey'
+  }
+
+  // Queens stay with the nursery: the Clan hunts for them while they raise kits.
+  if (cat.role === 'queen') {
+    return !QUEEN_BLOCKED_ACTIONS.has(actionId) && getActionDefinition(actionId)?.category !== 'prey'
   }
 
   return true
@@ -1121,6 +1138,17 @@ function buildPreyActionDefinition(spec: PreyActionSpec): ActionDefinition {
 
 const getPreyActions = (world: SimulationSnapshot): ActionDefinition[] => preyActionsByClan[world.clanId]
 
+// Only clans whose authored prey list includes a fishing hunt work the water for food.
+// Forest, moor, marsh and gorge clans drink from their streams but do not fish them.
+const fishingClanIds = new Set(
+  Object.entries(CLAN_CONTENT_REGISTRY)
+    .filter(([, provider]) => provider.prey.actions.some((action) => action.huntType === 'fish'))
+    .map(([clanId]) => clanId),
+)
+function clanFishesByTradition(world: SimulationSnapshot): boolean {
+  return fishingClanIds.has(world.clanId)
+}
+
 const createQueuedActionId = (): string => Math.random().toString(36).slice(2, 10)
 
 const buildSequencedAction = (
@@ -1162,8 +1190,9 @@ const createActionInstance = (option: ActionOption, source: ActionSource): Actio
 const createPatrolWaypoint = (angle: number, radiusScale: number, world: SimulationSnapshot): Vector3Like => {
   const terrain = getWorldProvider(world).terrain
   const radius = terrain.getEdgeRadius(angle, terrain.topRadius * radiusScale)
-  const x = Math.cos(angle) * radius
-  const z = Math.sin(angle) * radius
+  // Keep the waypoint somewhere a cat can actually stand: inside the playable
+  // area and clear of solid camp objects.
+  const { x, z } = resolveMovablePoint(Math.cos(angle) * radius, Math.sin(angle) * radius, terrain, world.objects)
   return {
     x,
     y: terrain.getSurfaceHeight(x, z),
@@ -1370,11 +1399,20 @@ const spookPrey = (prey: PreyState, cat: CatState, surgeDistance: number, world:
   if (homeDistance > maxRadius) {
     prey.position.x = prey.home.x + (homeDx / homeDistance) * maxRadius
     prey.position.z = prey.home.z + (homeDz / homeDistance) * maxRadius
-    return
+  } else {
+    prey.position.x = nextX
+    prey.position.z = nextZ
   }
 
-  prey.position.x = nextX
-  prey.position.z = nextZ
+  // A startled fish darts, but never onto the bank.
+  if (prey.kind === 'fish') {
+    const terrain = getWorldProvider(world).terrain
+    if (!terrain.isPointInFishWater(prey.position.x, prey.position.z)) {
+      const projected = terrain.projectPointToFishWaterBand(prey.position.x, prey.position.z)
+      prey.position.x = projected.x
+      prey.position.z = projected.z
+    }
+  }
 }
 
 const resolveFishCatch = (cat: CatState, targetFish: PreyState | undefined, world: SimulationSnapshot): void => {
@@ -1566,7 +1604,7 @@ const environmentActions: ActionDefinition[] = [
     summary: (context) => `reshapes ${context.targetObject?.label ?? 'the nest'} with moss and paws`,
     reason: (context) => `${context.cat.name} wants their sleeping space set right.`,
     isAvailable: (context) =>
-      Boolean(context.targetObject) && context.world.resources.moss > 0 && getNestDegradation(context.targetObject) > 0.01,
+      Boolean(context.targetObject) && context.world.resources.moss > 0 && getNestDegradation(context.targetObject) > 0.15,
     score: (context) => {
       const nestDegradation = getNestDegradation(context.targetObject)
 
@@ -1639,6 +1677,7 @@ const environmentActions: ActionDefinition[] = [
     reason: (context) => getActionText(context.world).fishFromBankReason(context.cat),
     isAvailable: (context) =>
       Boolean(context.targetObject) &&
+      clanFishesByTradition(context.world) &&
       context.cat.needs.fatigue < 85 &&
       findNearestAvailableFish(context.world, context.targetObject!.position.x, context.targetObject!.position.z) !== undefined,
     score: (context) => {
@@ -1704,7 +1743,7 @@ const environmentActions: ActionDefinition[] = [
     reason: (context) => getActionText(context.world).refreshHomeNestReason(context.cat),
     isAvailable: (context) => {
       const homeNest = findHomeNest(context.cat, context.world)
-      return Boolean(context.targetObject) && Boolean(homeNest) && getNestDegradation(homeNest) > 0.01
+      return Boolean(context.targetObject) && Boolean(homeNest) && getNestDegradation(homeNest) > 0.1
     },
     score: (context) => {
       const homeNest = findHomeNest(context.cat, context.world)
@@ -1749,7 +1788,7 @@ const environmentActions: ActionDefinition[] = [
       context.cat.needs.boredom * 0.14,
     cooldownMs: 9000,
     onComplete: (context) => {
-      context.world.resources.moss = Math.min(20, context.world.resources.moss + 2)
+      context.world.resources.moss = Math.min(20, context.world.resources.moss + 3)
       applyNeedDelta(context.cat.needs, { boredom: -9, stress: -4, fatigue: 5 })
     },
   },
@@ -2836,7 +2875,7 @@ export function listTargetActions(cat: CatState, target: WorldTargetRef, world: 
   }
 }
 
-const pickWeightedAutonomyCandidate = (candidates: ActionOption[]): ActionOption | null => {
+const pickFromTopCandidates = (candidates: ActionOption[]): ActionOption | null => {
   if (candidates.length === 0) {
     return null
   }
@@ -2852,6 +2891,26 @@ const pickWeightedAutonomyCandidate = (candidates: ActionOption[]): ActionOption
   return weighted[0]?.candidate ?? null
 }
 
+/**
+ * Chooses a target for each action first, then an action. Otherwise one action with many
+ * targets (twenty fish) fills every top slot and slightly lower-scoring actions never happen.
+ */
+const pickWeightedAutonomyCandidate = (candidates: ActionOption[]): ActionOption | null => {
+  const candidatesByAction = new Map<string, ActionOption[]>()
+  for (const candidate of candidates) {
+    const group = candidatesByAction.get(candidate.actionId)
+    if (group) {
+      group.push(candidate)
+    } else {
+      candidatesByAction.set(candidate.actionId, [candidate])
+    }
+  }
+
+  return pickFromTopCandidates(
+    [...candidatesByAction.values()].map(pickFromTopCandidates).filter((candidate): candidate is ActionOption => candidate !== null),
+  )
+}
+
 const pickPriorityAutonomyCandidate = (candidates: ActionOption[], preferredActionIds: readonly string[] = []): ActionOption | null => {
   for (const actionId of preferredActionIds) {
     const preferredChoice = pickWeightedAutonomyCandidate(candidates.filter((candidate) => candidate.actionId === actionId))
@@ -2865,6 +2924,22 @@ const pickPriorityAutonomyCandidate = (candidates: ActionOption[], preferredActi
 
 const getCandidateTargetCat = (candidate: ActionOption, world: SimulationSnapshot): CatState | undefined =>
   candidate.targetType === 'cat' && candidate.targetId ? findCat(world, candidate.targetId) : undefined
+
+// Between otherwise equal errands (two pools, two moss beds) a cat prefers the
+// nearer one instead of whichever happens to be listed first. The same goes for prey.
+const getTravelCost = (candidate: ActionOption, cat: CatState, world: SimulationSnapshot): number => {
+  if ((candidate.targetType !== 'object' && candidate.targetType !== 'prey') || !candidate.targetId) {
+    return 0
+  }
+
+  const object =
+    candidate.targetType === 'object' ? findObject(world, candidate.targetId) : world.prey.find((prey) => prey.id === candidate.targetId)
+  if (!object) {
+    return 0
+  }
+
+  return Math.min(10, Math.hypot(object.position.x - cat.position.x, object.position.z - cat.position.z) * 0.12)
+}
 
 const collectAutonomyCandidates = (cat: CatState, world: SimulationSnapshot): ActionOption[] => {
   const candidates: ActionOption[] = [...listSelfActions(cat, world)]
@@ -2895,7 +2970,7 @@ const collectAutonomyCandidates = (cat: CatState, world: SimulationSnapshot): Ac
   return autonomyScopedCandidates
     .map((candidate) => ({
       ...candidate,
-      score: candidate.score + getNightReturnBias(candidate, cat, world),
+      score: candidate.score + getNightReturnBias(candidate, cat, world) - getTravelCost(candidate, cat, world),
     }))
     .filter((candidate) => candidate.score > 12)
 }
@@ -2995,6 +3070,11 @@ const getHighestPriorityAutonomousNeedActionFromCandidates = (
 
   rankedNeeds.sort((left, right) => right.rank - left.rank)
   return rankedNeeds[0]?.resolution ?? null
+}
+
+/** Cheap test run every tick: is any need high enough to queue or interrupt an errand? */
+export function hasPressingAutonomousNeed(cat: CatState): boolean {
+  return AUTONOMOUS_NEED_ORDER.some((needId) => cat.needs[needId] >= AUTONOMY_NEED_THRESHOLDS.queueAt)
 }
 
 export function getHighestPriorityAutonomousNeedAction(cat: CatState, world: SimulationSnapshot): AutonomousNeedAction | null {
