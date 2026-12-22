@@ -3,12 +3,16 @@ import {
   ALERT_DUCK_GAIN,
   ALERT_DUCK_HOLD_SECONDS,
   ALERT_LEVELS,
+  ALERT_STING_GAIN,
   ALERT_STINGS,
   ALERT_STING_TONE,
+  AMBIENCE_CEILING_DB,
+  AMBIENCE_LIMITER,
   AMBIENT_BUS_TRIM,
   createAlertGateState,
   getAmbientEmitterDistanceGain,
   getAmbientZoomGain,
+  getLimiterMakeupTrim,
   getLifeCueGain,
   getStereoPan,
   getStingDuration,
@@ -72,6 +76,8 @@ export interface AudioDebugSnapshot {
   /** The synthesised territory layers: bed levels, calls sounding now, recent calls. */
   territory: ReturnType<AmbienceEngine['getDebugSnapshot']> | null
   duckTarget: number
+  /** How hard the ambience ceiling is holding the weather down right now, in dB (0 = not at all). */
+  ambienceLimiterReductionDb: number
   alertsPlayed: AlertStingKind[]
   queuedAlert: AlertStingKind | null
   lastLifeDecision: string
@@ -190,9 +196,12 @@ function distanceToPath(point: Vector3Like, path: ReadonlyArray<Pick<Vector3Like
 /**
  * Camp audio mixer. Three layers feed the master level:
  *
- *   ambience ─┐
- *   camp life ─┴─► duck ─┐
- *   alerts ──────────────┴─► master ─► speakers
+ *   ambience ─► ceiling ─► Ambience slider ─┐
+ *   camp life ──────────────────────────────┴─► duck ─┐
+ *   alerts ───────────────────────────────────────────┴─► master ─► speakers
+ *
+ * The ceiling is a limiter set from the quietest alert sting (`AMBIENCE_CEILING_DB`), so no
+ * thunderclap or gust can crowd an alert whatever the weather and zoom.
  *
  * Levels come from `audioMix.ts`; this class only owns the WebAudio nodes. Nothing in here may
  * throw into the game loop: a browser with no audio simply stays silent.
@@ -223,6 +232,9 @@ export class ClanAudioManager {
   private masterGain: GainNode | null = null
   private duckGain: GainNode | null = null
   private ambientGain: GainNode | null = null
+  /** Where every ambience source plugs in: ahead of the ceiling and the Ambience slider. */
+  private ambientInput: GainNode | null = null
+  private ambientLimiter: DynamicsCompressorNode | null = null
   private lifeGain: GainNode | null = null
   private alertGain: GainNode | null = null
   private paused = false
@@ -346,6 +358,7 @@ export class ClanAudioManager {
       ambient: Object.fromEntries(this.ambientLevels),
       territory: this.ambienceEngine?.getDebugSnapshot() ?? null,
       duckTarget: this.duckTarget,
+      ambienceLimiterReductionDb: this.ambientLimiter?.reduction ?? 0,
       alertsPlayed: [...this.alertsPlayed],
       queuedAlert: this.queuedAlert,
       lastLifeDecision: this.lastLifeDecision,
@@ -393,6 +406,8 @@ export class ClanAudioManager {
       this.masterGain = null
       this.duckGain = null
       this.ambientGain = null
+      this.ambientInput = null
+      this.ambientLimiter = null
       this.lifeGain = null
       this.alertGain = null
     }
@@ -421,15 +436,41 @@ export class ClanAudioManager {
     this.lifeGain = context.createGain()
     this.alertGain = context.createGain()
 
+    this.ambientInput = context.createGain()
+    this.connectAmbienceCeiling(context, this.ambientInput, this.ambientGain)
     this.ambientGain.connect(this.duckGain)
     this.lifeGain.connect(this.duckGain)
     this.duckGain.connect(this.masterGain)
     this.alertGain.connect(this.masterGain)
     this.masterGain.connect(context.destination)
     if (this.ambience) {
-      this.ambienceEngine = new AmbienceEngine(context, this.ambientGain, this.ambience)
+      this.ambienceEngine = new AmbienceEngine(context, this.ambientInput, this.ambience)
     }
     this.applySettingsToNodes()
+  }
+
+  /**
+   * Holds the ambience under its ceiling. Sounds below the ceiling pass unchanged; a browser
+   * without a compressor simply gets the ambience unlimited, as before.
+   */
+  private connectAmbienceCeiling(context: AudioContext, input: GainNode, output: GainNode): void {
+    try {
+      const limiter = context.createDynamicsCompressor()
+      limiter.threshold.value = AMBIENCE_CEILING_DB
+      limiter.ratio.value = AMBIENCE_LIMITER.ratio
+      limiter.knee.value = AMBIENCE_LIMITER.knee
+      limiter.attack.value = AMBIENCE_LIMITER.attack
+      limiter.release.value = AMBIENCE_LIMITER.release
+      const trim = context.createGain()
+      trim.gain.value = getLimiterMakeupTrim(AMBIENCE_CEILING_DB, AMBIENCE_LIMITER.ratio)
+      input.connect(limiter)
+      limiter.connect(trim)
+      trim.connect(output)
+      this.ambientLimiter = limiter
+    } catch {
+      this.ambientLimiter = null
+      input.connect(output)
+    }
   }
 
   private async playCue(cue: SoundCue, selectedSourceId: string | null): Promise<void> {
@@ -614,7 +655,7 @@ export class ClanAudioManager {
       filter.frequency.value = note.wave === 'sawtooth' ? 1400 : 3200
 
       const envelope = context.createGain()
-      const peak = level * note.level * 0.5
+      const peak = level * note.level * ALERT_STING_GAIN
       envelope.gain.setValueAtTime(0.0001, t0 + note.at)
       envelope.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), t0 + note.at + 0.025)
       envelope.gain.exponentialRampToValueAtTime(0.0001, t0 + note.at + note.duration)
@@ -742,7 +783,7 @@ export class ClanAudioManager {
       } else {
         source.connect(gainNode)
       }
-      gainNode.connect(this.ambientGain)
+      gainNode.connect(this.ambientInput ?? this.ambientGain)
       source.start(0, bounds.start + ((emitter.startOffsetSeconds ?? 0) % Math.max(bounds.end - bounds.start, 0.001)))
       playback = { source, gainNode, stereoPanner, silentSince: null }
       this.activeAmbient.set(emitter.id, playback)
@@ -844,6 +885,8 @@ export class ClanAudioManager {
         this.masterGain = null
         this.duckGain = null
         this.ambientGain = null
+      this.ambientInput = null
+      this.ambientLimiter = null
         this.lifeGain = null
         this.alertGain = null
         return

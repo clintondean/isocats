@@ -41,6 +41,7 @@ Start the dev server from the repo root first:
 | `node launch.mjs out <clan> 10` | Opens a clan from the map, saves screenshots to `out/`, prints page errors |
 | `node closeup.mjs <clan> <tag> ./steps/<file>.mjs` | Runs scripted steps with close-up screenshots |
 | `node audio-levels.mjs storm\|night\|max <clan>...` | Measures loudness |
+| `node audio-levels.mjs alerts <clan>...` | Measures every alert against the loudest moment of a storm, a day and a night at three zoom levels; prints `UNDER 6 dB` if one is crowded. Takes a few minutes a clan. `SCENES=storm`, `ZOOMS=2.4`, `KINDS=raid` narrow it; `MAXED=1` puts every slider at full |
 | `node audio-levels.mjs stop` | Checks that rain fades out when a storm ends |
 
 Steps files: `camps-and-drink` (sky, river, wind), `shadow-heaps` (shadow), `rat-raid` (shadow, sky), `heap-panels` (any clan; what the info panel calls heaps, caves, barns and fences), `raid-under-trees` (thunder; raid ring seen through a canopy, `KIND=dog-raid` etc. to pick the raid).

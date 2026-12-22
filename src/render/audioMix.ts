@@ -7,6 +7,9 @@
  * - camp life: routine cat sounds. Quiet by default, positional, louder the closer you zoom;
  * - alerts: short synthesised stings for important events. Fixed level, never positional,
  *   and they briefly duck the other two layers.
+ *
+ * The ambience also has a ceiling (`AMBIENCE_CEILING_DB`) set from the quietest sting, so that a
+ * storm at its loudest still leaves every alert room to be heard.
  */
 
 export type AlertTone = 'story' | 'warning' | 'critical'
@@ -285,6 +288,44 @@ export const ALERT_STINGS: Record<AlertStingKind, readonly StingNote[]> = {
     { at: 0, frequency: 293.66, duration: 0.55, wave: 'sine', level: 1 },
     { at: 0.4, frequency: 220, duration: 0.75, wave: 'sine', level: 0.95 },
   ],
+}
+
+/** Every sting note peaks at its tone's level times its own level times this. */
+export const ALERT_STING_GAIN = 0.5
+
+/** Loudest instant of a sting on the alert layer, before the player's Alerts and Master sliders. */
+export function getStingPeak(kind: AlertStingKind): number {
+  return ALERT_LEVELS[ALERT_STING_TONE[kind]] * ALERT_STING_GAIN * Math.max(...ALERT_STINGS[kind].map((note) => note.level))
+}
+
+/** Level of a sting at its loudest: the RMS of a steady tone with that peak (3 dB under it). */
+export function getStingLevel(kind: AlertStingKind): number {
+  return getStingPeak(kind) / Math.SQRT2
+}
+
+/** No moment of the ambience may come closer than this to the quietest sting, even with no ducking. */
+export const ALERT_HEADROOM_DB = 6
+
+/**
+ * Ceiling for the ambience layer in dBFS, before the player's Ambience and Master sliders. It is
+ * derived from the stings, not tuned: whatever the weather does (a thunderclap, a gust at full
+ * zoom), its peaks are held `ALERT_HEADROOM_DB` under the level of the quietest sting. A quieter
+ * sting added later lowers the ceiling with it.
+ */
+export const AMBIENCE_CEILING_DB =
+  20 * Math.log10(Math.min(...(Object.keys(ALERT_STINGS) as AlertStingKind[]).map(getStingLevel))) - ALERT_HEADROOM_DB
+
+/** Limiter that enforces the ceiling: a hard knee, fast enough to catch a thunderclap. */
+export const AMBIENCE_LIMITER = { ratio: 20, knee: 0, attack: 0.003, release: 0.25 } as const
+
+/**
+ * WebAudio compressors add make-up gain on their own: the level a full-scale input comes out at,
+ * inverted and raised to the power 0.6 (Web Audio API, DynamicsCompressorNode). This is the
+ * linear gain that undoes it, so that everything under the ceiling passes at exactly its old level.
+ */
+export function getLimiterMakeupTrim(thresholdDb: number, ratio: number): number {
+  const fullScaleOutputDb = thresholdDb - thresholdDb / ratio
+  return Math.pow(10, (fullScaleOutputDb * 0.6) / 20)
 }
 
 export function getStingDuration(kind: AlertStingKind): number {
