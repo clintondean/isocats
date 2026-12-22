@@ -87,6 +87,7 @@ import type {
   TerrainPoolWaterFeatureDescriptor,
   TerrainStreamWaterFeatureDescriptor,
   TerrainStripLandformDescriptor,
+  TerrainWaterFeatureDescriptor,
 } from '../world/clanWorld'
 import { getClanWorldProvider } from '../world/clanWorldRegistry'
 import { LAND_SURFACE_Y, SHALLOW_WATER_Y, WORLD_LAYOUT_SCALE } from '../world/layoutConstants'
@@ -790,7 +791,6 @@ const SHORELINE_BANK_RADIAL_SEGMENTS = 7
 const SHORELINE_BANK_ANGLE_SEGMENTS = 192
 const STRIP_SHORELINE_INSET = 4.8
 const STRIP_SHORELINE_OUTSET = 0.2
-const STRIP_SHORELINE_DEPTH_SEGMENTS = 8
 const STRIP_LANDFORM_TARGET_SPACING = 0.35
 const SHORELINE_LAP_INNER_BLEND = 0.62
 const SHORELINE_LAP_OUTER_BLEND = 0.94
@@ -799,7 +799,11 @@ const SHORELINE_LAP_VERTICAL_LIFT = 0.08
 const SHORELINE_LAP_SPEED = 0.00022
 const SHORELINE_LAP_RADIAL_SEGMENTS = 5
 const THUNDERSTORM_RAIN_COLOR = 0xd7e2ec
-const THUNDERSTORM_RAIN_DROP_COUNT = 120
+const THUNDERSTORM_RAIN_DROP_COUNT = 240
+// Rain falls only over what the camera can see, so the drops are not spread thin across the whole territory.
+const THUNDERSTORM_RAIN_MIN_SPAN = 20
+const THUNDERSTORM_RAIN_VIEW_MARGIN = 1.7
+const THUNDERSTORM_RAIN_REFERENCE_SPAN = 40
 const THUNDERSTORM_RAIN_TOP = LAND_SURFACE_Y + 14
 const THUNDERSTORM_RAIN_BOTTOM = SHALLOW_WATER_Y - 0.8
 const THUNDERSTORM_RAIN_SWAY_SPEED = 0.0018
@@ -907,6 +911,10 @@ const FLAT_TOP_ROCK_OUTLINE_FACTORS = [1.02, 0.91, 1.08, 0.96, 1.13, 0.88, 1.04,
 const WATER_FEATURE_SEGMENT_LENGTH = 1.55 * WORLD_LAYOUT_SCALE
 const WATER_FEATURE_POOL_ANGLE_SEGMENTS = 40
 const WATER_FEATURE_POOL_RADIAL_SEGMENTS = 8
+const WATER_BANK_GROUND_SINK = 2
+// The bank mesh cuts corners a little at a stream's bends, so "under the bank" starts this far in.
+const WATER_BANK_GROUND_SINK_INSET = 0.15
+const WATER_BANK_WATERLINE_GAP = 0.03
 
 function createIslandGeometry(topRadius: number, bottomRadius: number, height: number, terrain: ClanWorldTerrainProvider): CylinderGeometry {
   const geometry = new CylinderGeometry(topRadius, bottomRadius, height, ISLAND_EDGE_SEGMENTS)
@@ -1108,19 +1116,58 @@ function createShorelineLapGeometry(timeMs: number, terrain: ClanWorldTerrainPro
   return geometry
 }
 
-function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, terrain: ClanWorldTerrainProvider): BufferGeometry {
-  const geometry = new BufferGeometry()
-  const positions: number[] = []
-  const indices: number[] = []
-  const colors: number[] = []
+function getStripLandformGridSize(landform: TerrainStripLandformDescriptor): { xSegments: number; zSegments: number } {
   const xSpan = Math.max(landform.maxX - landform.minX, 0.0001)
   let maxZSpan = 0.0001
   for (let probeIndex = 0; probeIndex <= 16; probeIndex += 1) {
     const probeX = MathUtils.lerp(landform.minX, landform.maxX, probeIndex / 16)
     maxZSpan = Math.max(maxZSpan, Math.abs(landform.getNorthEdgeZ(probeX) - landform.getSouthEdgeZ(probeX)))
   }
-  const xSegments = MathUtils.clamp(Math.ceil(xSpan / STRIP_LANDFORM_TARGET_SPACING), 112, 480)
-  const zSegments = MathUtils.clamp(Math.ceil(maxZSpan / STRIP_LANDFORM_TARGET_SPACING), 18, 360)
+  return {
+    xSegments: MathUtils.clamp(Math.ceil(xSpan / STRIP_LANDFORM_TARGET_SPACING), 112, 480),
+    zSegments: MathUtils.clamp(Math.ceil(maxZSpan / STRIP_LANDFORM_TARGET_SPACING), 18, 360),
+  }
+}
+
+/**
+ * How far inside a stream or pool bank's footprint a point lies (negative or zero when outside).
+ * Ground well inside is hidden by the bank mesh, which lets createStripLandformGeometry sink it.
+ */
+function getDepthInsideWaterBank(x: number, z: number, features: readonly TerrainWaterFeatureDescriptor[]): number {
+  let depthInsideBank = Number.NEGATIVE_INFINITY
+  for (const feature of features) {
+    if (feature.kind === 'pool') {
+      const normalizedDistance = Math.hypot((x - feature.center.x) / feature.bankRadiusX, (z - feature.center.z) / feature.bankRadiusZ)
+      depthInsideBank = Math.max(depthInsideBank, (1 - normalizedDistance) * Math.min(feature.bankRadiusX, feature.bankRadiusZ))
+      continue
+    }
+
+    const lastSegment = feature.points.length - 2
+    for (let segment = 0; segment <= lastSegment; segment += 1) {
+      const start = feature.points[segment]
+      const end = feature.points[segment + 1]
+      const segmentX = end.x - start.x
+      const segmentZ = end.z - start.z
+      const along = ((x - start.x) * segmentX + (z - start.z) * segmentZ) / Math.max(segmentX * segmentX + segmentZ * segmentZ, 0.0001)
+      // The bank mesh stops square at the stream's ends, so ground past them is not under it.
+      if ((segment === 0 && along < 0) || (segment === lastSegment && along > 1)) {
+        continue
+      }
+      const clampedAlong = MathUtils.clamp(along, 0, 1)
+      const distance = Math.hypot(x - (start.x + segmentX * clampedAlong), z - (start.z + segmentZ * clampedAlong))
+      depthInsideBank = Math.max(depthInsideBank, feature.bankHalfWidth - distance)
+    }
+  }
+
+  return depthInsideBank
+}
+
+function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, terrain: ClanWorldTerrainProvider): BufferGeometry {
+  const geometry = new BufferGeometry()
+  const positions: number[] = []
+  const indices: number[] = []
+  const colors: number[] = []
+  const { xSegments, zSegments } = getStripLandformGridSize(landform)
 
   for (let xIndex = 0; xIndex <= xSegments; xIndex += 1) {
     const xBlend = xIndex / xSegments
@@ -1157,10 +1204,39 @@ function createStripLandformGeometry(landform: TerrainStripLandformDescriptor, t
     }
   }
 
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  const positionAttribute = new Float32BufferAttribute(positions, 3)
+  geometry.setAttribute('position', positionAttribute)
   geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
+  // Light the ground by its real shape, then sink it where a stream or pool bank hides it. The
+  // bank covers that ground on its own grid, and no lift or depth offset keeps two grids apart
+  // where the ground steps (a water's edge, a ford, a hollow wall), so the hidden ground is moved
+  // out of the way instead. A vertex sinks only if all its neighbours are under the bank too, so
+  // every triangle that reaches out from under the bank keeps its real shape. Drawing only: cats
+  // and objects still stand on the real surface height, which the bank follows.
   geometry.computeVertexNormals()
+  const waterFeatures = terrain.waterFeatures ?? []
+  if (waterFeatures.length > 0) {
+    const underBank = new Uint8Array(positionAttribute.count)
+    for (let vertexIndex = 0; vertexIndex < positionAttribute.count; vertexIndex += 1) {
+      const depth = getDepthInsideWaterBank(positionAttribute.getX(vertexIndex), positionAttribute.getZ(vertexIndex), waterFeatures)
+      underBank[vertexIndex] = depth > WATER_BANK_GROUND_SINK_INSET ? 1 : 0
+    }
+    for (let xIndex = 1; xIndex < xSegments; xIndex += 1) {
+      for (let zIndex = 1; zIndex < zSegments; zIndex += 1) {
+        let hidden = true
+        for (let xStep = -1; xStep <= 1 && hidden; xStep += 1) {
+          for (let zStep = -1; zStep <= 1 && hidden; zStep += 1) {
+            hidden = underBank[(xIndex + xStep) * rowStride + zIndex + zStep] === 1
+          }
+        }
+        if (hidden) {
+          const vertexIndex = xIndex * rowStride + zIndex
+          positionAttribute.setY(vertexIndex, positionAttribute.getY(vertexIndex) - WATER_BANK_GROUND_SINK)
+        }
+      }
+    }
+  }
   return geometry
 }
 
@@ -1168,30 +1244,61 @@ function createStripSouthShorelineGeometry(
   landform: TerrainStripLandformDescriptor,
   terrain: ClanWorldTerrainProvider,
 ): BufferGeometry {
+  // The sand lies on the landform's own vertices (same columns, same rows), so the two surfaces are
+  // parallel and the ground cannot cut through it where the shore humps up, as at the crossing.
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
-  const xSegments = MathUtils.clamp(Math.ceil((landform.maxX - landform.minX) / STRIP_LANDFORM_TARGET_SPACING), 128, 320)
+  const { xSegments, zSegments } = getStripLandformGridSize(landform)
+  let minRowSpacing = Number.POSITIVE_INFINITY
+  for (let xIndex = 0; xIndex <= xSegments; xIndex += 1) {
+    const x = MathUtils.lerp(landform.minX, landform.maxX, xIndex / xSegments)
+    minRowSpacing = Math.min(minRowSpacing, Math.abs(landform.getNorthEdgeZ(x) - landform.getSouthEdgeZ(x)) / zSegments)
+  }
+  const sandRows = Math.min(zSegments, Math.ceil(STRIP_SHORELINE_INSET / Math.max(minRowSpacing, 0.0001)))
+  const liftAt = (depth: number): number =>
+    MathUtils.lerp(0.015, 0.08, MathUtils.clamp((depth + STRIP_SHORELINE_OUTSET) / (STRIP_SHORELINE_INSET + STRIP_SHORELINE_OUTSET), 0, 1))
 
   for (let xIndex = 0; xIndex <= xSegments; xIndex += 1) {
-    const xBlend = xIndex / xSegments
-    const x = MathUtils.lerp(landform.minX, landform.maxX, xBlend)
+    const x = MathUtils.lerp(landform.minX, landform.maxX, xIndex / xSegments)
     const southEdgeZ = landform.getSouthEdgeZ(x)
+    const northEdgeZ = landform.getNorthEdgeZ(x)
+    const inward = northEdgeZ < southEdgeZ ? -1 : 1
+    const outerZ = southEdgeZ - inward * STRIP_SHORELINE_OUTSET
+    positions.push(x, terrain.getSurfaceHeight(x, outerZ) + liftAt(-STRIP_SHORELINE_OUTSET), outerZ)
 
-    for (let depthIndex = 0; depthIndex <= STRIP_SHORELINE_DEPTH_SEGMENTS; depthIndex += 1) {
-      const depthBlend = MathUtils.smoothstep(depthIndex / STRIP_SHORELINE_DEPTH_SEGMENTS, 0, 1)
-      const z = MathUtils.lerp(southEdgeZ + STRIP_SHORELINE_OUTSET, southEdgeZ - STRIP_SHORELINE_INSET, depthBlend)
-      const y = terrain.getSurfaceHeight(x, z) + MathUtils.lerp(0.015, 0.08, depthBlend)
-      positions.push(x, y, z)
+    let previousZ = southEdgeZ
+    let previousY = terrain.getSurfaceHeight(x, southEdgeZ)
+    let innerEdge: [number, number, number] | null = null
+    for (let rowIndex = 0; rowIndex <= sandRows; rowIndex += 1) {
+      const rowZ = MathUtils.lerp(southEdgeZ, northEdgeZ, rowIndex / zSegments)
+      const rowY = terrain.getSurfaceHeight(x, rowZ)
+      const rowDepth = Math.abs(rowZ - southEdgeZ)
+      if (innerEdge) {
+        positions.push(...innerEdge)
+        continue
+      }
+      if (rowDepth <= STRIP_SHORELINE_INSET) {
+        positions.push(x, rowY + liftAt(rowDepth), rowZ)
+        previousZ = rowZ
+        previousY = rowY
+        continue
+      }
+
+      // Past the sand's inner edge: stop on the ground's own slope between its last two rows.
+      const previousDepth = Math.abs(previousZ - southEdgeZ)
+      const blend = MathUtils.clamp((STRIP_SHORELINE_INSET - previousDepth) / Math.max(rowDepth - previousDepth, 0.0001), 0, 1)
+      innerEdge = [x, MathUtils.lerp(previousY, rowY, blend) + liftAt(STRIP_SHORELINE_INSET), MathUtils.lerp(previousZ, rowZ, blend)]
+      positions.push(...innerEdge)
     }
   }
 
-  const rowStride = STRIP_SHORELINE_DEPTH_SEGMENTS + 1
+  const rowStride = sandRows + 2
   for (let xIndex = 0; xIndex < xSegments; xIndex += 1) {
     const rowStart = xIndex * rowStride
     const nextRowStart = (xIndex + 1) * rowStride
 
-    for (let depthIndex = 0; depthIndex < STRIP_SHORELINE_DEPTH_SEGMENTS; depthIndex += 1) {
+    for (let depthIndex = 0; depthIndex < rowStride - 1; depthIndex += 1) {
       const a = rowStart + depthIndex
       const b = nextRowStart + depthIndex
       const c = nextRowStart + depthIndex + 1
@@ -1273,12 +1380,28 @@ function createStreamWaterFeatureGeometry(
   feature: TerrainStreamWaterFeatureDescriptor,
   halfWidth: number,
   resolveY: (x: number, z: number, center: Pick<Vector3Like, 'x' | 'z'>) => number,
+  // Banks follow the ground, so they are sampled as finely as it is; flat water needs few vertices.
+  followsGround = false,
+  // Half-width of the water lying on this bank. The bank gets a line of vertices just either side
+  // of that edge, so its rise from the stream bed starts at the waterline, not somewhere under the water.
+  waterEdgeHalfWidth?: number,
 ): BufferGeometry {
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
-  const sampledPoints = sampleWaterFeaturePoints(feature.points, Math.max(WATER_FEATURE_SEGMENT_LENGTH, halfWidth * 0.72))
-  const widthSegments = MathUtils.clamp(Math.ceil((halfWidth * 2) / STRIP_LANDFORM_TARGET_SPACING), 2, 16)
+  const sampledPoints = sampleWaterFeaturePoints(
+    feature.points,
+    followsGround ? STRIP_LANDFORM_TARGET_SPACING : Math.max(WATER_FEATURE_SEGMENT_LENGTH, halfWidth * 0.72),
+  )
+  const evenWidthSegments = MathUtils.clamp(Math.ceil((halfWidth * 2) / STRIP_LANDFORM_TARGET_SPACING), 2, followsGround ? 64 : 16)
+  const widthBlends = Array.from({ length: evenWidthSegments + 1 }, (_, widthIndex) => (widthIndex / evenWidthSegments) * 2 - 1)
+  if (waterEdgeHalfWidth !== undefined && waterEdgeHalfWidth + WATER_BANK_WATERLINE_GAP < halfWidth) {
+    for (const edge of [waterEdgeHalfWidth - WATER_BANK_WATERLINE_GAP, waterEdgeHalfWidth + WATER_BANK_WATERLINE_GAP]) {
+      widthBlends.push(-edge / halfWidth, edge / halfWidth)
+    }
+    widthBlends.sort((left, right) => left - right)
+  }
+  const widthSegments = widthBlends.length - 1
 
   for (let index = 0; index < sampledPoints.length; index += 1) {
     const center = sampledPoints[index]
@@ -1297,8 +1420,7 @@ function createStreamWaterFeatureGeometry(
     const normalX = -tangentZ / tangentLength
     const normalZ = tangentX / tangentLength
 
-    for (let widthIndex = 0; widthIndex <= widthSegments; widthIndex += 1) {
-      const widthBlend = (widthIndex / widthSegments) * 2 - 1
+    for (const widthBlend of widthBlends) {
       const x = center.x + normalX * halfWidth * widthBlend
       const z = center.z + normalZ * halfWidth * widthBlend
       positions.push(x, resolveY(x, z, center), z)
@@ -1331,28 +1453,36 @@ function createPoolWaterFeatureGeometry(
   radiusX: number,
   radiusZ: number,
   resolveY: (x: number, z: number, center: Pick<Vector3Like, 'x' | 'z'>) => number,
+  followsGround = false,
 ): BufferGeometry {
   const geometry = new BufferGeometry()
   const positions: number[] = []
   const indices: number[] = []
+  const maxRadius = Math.max(radiusX, radiusZ)
+  const radialSegments = followsGround
+    ? MathUtils.clamp(Math.ceil(maxRadius / STRIP_LANDFORM_TARGET_SPACING), WATER_FEATURE_POOL_RADIAL_SEGMENTS, 48)
+    : WATER_FEATURE_POOL_RADIAL_SEGMENTS
+  const angleSegments = followsGround
+    ? MathUtils.clamp(Math.ceil((maxRadius * Math.PI * 2) / STRIP_LANDFORM_TARGET_SPACING), WATER_FEATURE_POOL_ANGLE_SEGMENTS, 192)
+    : WATER_FEATURE_POOL_ANGLE_SEGMENTS
 
-  for (let radialIndex = 0; radialIndex <= WATER_FEATURE_POOL_RADIAL_SEGMENTS; radialIndex += 1) {
-    const radialBlend = radialIndex / WATER_FEATURE_POOL_RADIAL_SEGMENTS
+  for (let radialIndex = 0; radialIndex <= radialSegments; radialIndex += 1) {
+    const radialBlend = radialIndex / radialSegments
 
-    for (let angleIndex = 0; angleIndex <= WATER_FEATURE_POOL_ANGLE_SEGMENTS; angleIndex += 1) {
-      const angle = (angleIndex / WATER_FEATURE_POOL_ANGLE_SEGMENTS) * Math.PI * 2
+    for (let angleIndex = 0; angleIndex <= angleSegments; angleIndex += 1) {
+      const angle = (angleIndex / angleSegments) * Math.PI * 2
       const x = feature.center.x + Math.cos(angle) * radiusX * radialBlend
       const z = feature.center.z + Math.sin(angle) * radiusZ * radialBlend
       positions.push(x, resolveY(x, z, feature.center), z)
     }
   }
 
-  const rowStride = WATER_FEATURE_POOL_ANGLE_SEGMENTS + 1
-  for (let radialIndex = 0; radialIndex < WATER_FEATURE_POOL_RADIAL_SEGMENTS; radialIndex += 1) {
+  const rowStride = angleSegments + 1
+  for (let radialIndex = 0; radialIndex < radialSegments; radialIndex += 1) {
     const rowStart = radialIndex * rowStride
     const nextRowStart = (radialIndex + 1) * rowStride
 
-    for (let angleIndex = 0; angleIndex < WATER_FEATURE_POOL_ANGLE_SEGMENTS; angleIndex += 1) {
+    for (let angleIndex = 0; angleIndex < angleSegments; angleIndex += 1) {
       const a = rowStart + angleIndex
       const b = nextRowStart + angleIndex
       const c = nextRowStart + angleIndex + 1
@@ -2444,7 +2574,8 @@ export class IsoCatsGame {
   private thunderstormIntensity = 0
   private thunderstormLightningStrength = 0
   private thunderstormLightningCooldownMs = 1200
-  private readonly thunderstormRainSpan: number
+  private readonly thunderstormRainMaxSpan: number
+  private thunderstormRainSpan: number
   private waterPlaneSpan = 0
   private worldBaseSpan = 0
   private worldBaseY = SHALLOW_WATER_Y - 0.22
@@ -2470,7 +2601,8 @@ export class IsoCatsGame {
     this.onLoadLatestSave = options.onLoadLatestSave ?? null
     this.hasLoadableSave = Simulation.hasSavedClanState(clanId)
     this.cameraDistance = Math.ceil(this.world.terrain.bottomRadius + this.world.camera.cameraDistancePadding)
-    this.thunderstormRainSpan = this.world.terrain.bottomRadius * 2.5
+    this.thunderstormRainMaxSpan = this.world.terrain.bottomRadius * 2.5
+    this.thunderstormRainSpan = Math.min(THUNDERSTORM_RAIN_REFERENCE_SPAN, this.thunderstormRainMaxSpan)
     this.audio = new ClanAudioManager(this.root, createAmbientEmitters(this.world), createClanAmbience(this.world))
     this.root.innerHTML = this.renderShell()
 
@@ -3918,7 +4050,8 @@ export class IsoCatsGame {
       this.scene.add(stripShoreline)
     }
 
-    // Banks and water follow the ground on a different grid; the offset stops it poking through them.
+    // Banks and water follow the ground on a different grid. The ground mesh is sunk beneath them
+    // (see createStripLandformGeometry); the offset covers what is left at a bank's outer edge.
     const authoredWaterBankMaterial = new MeshStandardMaterial({
       color: new Color(0xc8af86).lerp(new Color(this.world.terrain.stripLandforms?.[0]?.surfaceColor ?? 0xc8af86), 0.35),
       roughness: 0.98,
@@ -3933,8 +4066,8 @@ export class IsoCatsGame {
     for (const feature of this.world.terrain.waterFeatures ?? []) {
       const bankGeometry =
         feature.kind === 'stream'
-          ? createStreamWaterFeatureGeometry(feature, feature.bankHalfWidth, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05)
-          : createPoolWaterFeatureGeometry(feature, feature.bankRadiusX, feature.bankRadiusZ, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05)
+          ? createStreamWaterFeatureGeometry(feature, feature.bankHalfWidth, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05, true, feature.halfWidth)
+          : createPoolWaterFeatureGeometry(feature, feature.bankRadiusX, feature.bankRadiusZ, (x, z) => this.world.terrain.getSurfaceHeight(x, z) + 0.05, true)
       const waterGeometry =
         feature.kind === 'stream'
           ? createStreamWaterFeatureGeometry(feature, feature.halfWidth, () => feature.waterY)
@@ -4061,7 +4194,9 @@ export class IsoCatsGame {
     )
     drop.mesh.rotation.set(0.05 + drop.driftZ * 0.08, 0, -0.42 + drop.driftX * 0.14)
     const stretch = 1.05 + Math.random() * 1.25
-    drop.mesh.scale.set(1.15, stretch, 1.15)
+    // Thicker when the view is wide, so a drop does not shrink to nothing when zoomed out.
+    const thickness = 1.15 * MathUtils.clamp(this.thunderstormRainSpan / THUNDERSTORM_RAIN_REFERENCE_SPAN, 1, 3.5)
+    drop.mesh.scale.set(thickness, stretch, thickness)
   }
 
   private getThunderstormTargetIntensity(event: ActiveWorldEvent | null): number {
@@ -4105,6 +4240,11 @@ export class IsoCatsGame {
     }
 
     this.stormRainGroup.position.set(this.cameraFocus.x, 0, this.cameraFocus.z)
+    this.thunderstormRainSpan = MathUtils.clamp(
+      (this.camera.right - this.camera.left) * THUNDERSTORM_RAIN_VIEW_MARGIN,
+      THUNDERSTORM_RAIN_MIN_SPAN,
+      this.thunderstormRainMaxSpan,
+    )
     this.stormRainGroup.visible = this.thunderstormIntensity > 0.025
     this.stormRainMaterial.opacity = MathUtils.clamp(
       0.08 + this.thunderstormIntensity * 0.46 + this.thunderstormLightningStrength * 0.06,

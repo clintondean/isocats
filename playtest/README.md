@@ -44,7 +44,7 @@ Start the dev server from the repo root first:
 | `node audio-levels.mjs alerts <clan>...` | Measures every alert against the loudest moment of a storm, a day and a night at three zoom levels; prints `UNDER 6 dB` if one is crowded. Takes a few minutes a clan. `SCENES=storm`, `ZOOMS=2.4`, `KINDS=raid` narrow it; `MAXED=1` puts every slider at full |
 | `node audio-levels.mjs stop` | Checks that rain fades out when a storm ends |
 
-Steps files: `camps-and-drink` (sky, river, wind), `shadow-heaps` (shadow), `rat-raid` (shadow, sky), `heap-panels` (any clan; what the info panel calls heaps, caves, barns and fences), `raid-under-trees` (thunder; raid ring seen through a canopy, `KIND=dog-raid` etc. to pick the raid).
+Steps files: `camps-and-drink` (sky, river, wind), `shadow-heaps` (shadow), `rat-raid` (shadow, sky), `heap-panels` (any clan; what the info panel calls heaps, caves, barns and fences), `raid-under-trees` (thunder; raid ring seen through a canopy, `KIND=dog-raid` etc. to pick the raid). Water, any clan: `river-crossing` (river only; the stepping stones and both landings), `water-banks` (close-ups along streams and pools), `bank-probe` (counts where the ground shows through a bank; expect `"visible":0` or close to it) and `water-check` (the last two together).
 
 `orders` (any clan) gives orders with real clicks: left-click the cat, right-click the target, click the menu entry. Pick the check with `CHECK=patrol`, `nest` (sky), `rat` (sky, shadow) or `storm` (started from Menu > Dev), and allow time with `LIMIT=570`:
 

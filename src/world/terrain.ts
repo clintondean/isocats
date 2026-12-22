@@ -267,7 +267,10 @@ export const RIVERCLAN_LAND_BRIDGE_LANDFORM: TerrainStripLandformDescriptor = {
   minX: RIVERCLAN_LAND_BRIDGE_MIN_X,
   maxX: RIVERCLAN_LAND_BRIDGE_MAX_X,
   getSouthEdgeZ: getRiverClanLandBridgeSouthEdgeZ,
-  getNorthEdgeZ: getRiverClanLandBridgeNorthEdgeZ,
+  // Drawn only as far as the bank's shore. The walkable crossing runs on under the bank (see the
+  // north landing below), where the bank's own ground and sand draw it; drawing both there left
+  // grey shards of shingle cutting through the sand.
+  getNorthEdgeZ: getRiverClanNorthBankSouthEdgeZ,
 }
 
 const getRiverClanLandBridgeBlend = (x: number, z: number): number => {
