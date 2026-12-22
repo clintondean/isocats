@@ -28,7 +28,7 @@ await page.addInitScript(() => {
   }
 })
 if (process.env.PREP) await page.addInitScript((p) => { const P = JSON.parse(p); window.__prep = (g) => { const objs = g.simulation.getSnapshot().objects.filter((o) => o.kind === 'nest' || o.kind === 'medicine-den'); console.log('dens', objs.length); if (P.rock) g.simulation.getSnapshot().objects.forEach((o) => { if (o.id.startsWith('carrionplace-') && o.kind === 'lookout-rock') o.rockVariant = 'rubbish-heap' }); if (P.styles) objs.forEach((o, i) => { o.denStyle = P.styles[i % P.styles.length] }); if (P.cliffs) Object.defineProperty(g.world.terrain, 'cliffWalls', { value: P.cliffs, configurable: true }) } }, process.env.PREP)
-await page.goto('http://127.0.0.1:4173/isocats/', { waitUntil: 'load' })
+await page.goto(`http://127.0.0.1:${process.env.PORT ?? 4173}/isocats/`, { waitUntil: 'load' })
 await page.waitForTimeout(2500)
 const names = { thunder: 'ThunderClan', river: 'RiverClan', shadow: 'ShadowClan', wind: 'WindClan', sky: 'SkyClan' }
 const box = await page.locator('[data-world-map-canvas]').boundingBox()

@@ -4,7 +4,7 @@ const [mode, ...clans] = process.argv.slice(2)
 setTimeout(() => { console.log(mode, clans.join(), 'WATCHDOG: gave up'); browser.close().catch(() => {}).finally(() => process.exit(3)) }, 75000).unref()
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 try {
-  const page = await browser.newPage(); await page.routeWebSocket(/.*/, () => {}); await page.goto('http://127.0.0.1:4173/isocats/', { waitUntil: 'domcontentloaded' })
+  const page = await browser.newPage(); await page.routeWebSocket(/.*/, () => {}); await page.goto(`http://127.0.0.1:${process.env.PORT ?? 4173}/isocats/`, { waitUntil: 'domcontentloaded' })
   await page.addScriptTag({ content: fs.readFileSync(new URL('./audio-page.js', import.meta.url), 'utf8') })
   const R = (o) => page.evaluate((x) => window.AudioLab.render(x), o)
   for (const clan of clans) {
